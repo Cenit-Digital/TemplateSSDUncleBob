@@ -1,0 +1,58 @@
+# CI por alcance del PR
+
+En los PR, el proyecto mantiene lint, secretos, validación de manifiestos y el humo fijo. Puede seleccionar los tests de las
+familias afectadas si su mapa declara expresamente todas las rutas cambiadas. `main`, la ejecución nocturna y cualquier duda
+exigen la batería completa, incluida la mutación y los escaneos que el stack declare.
+
+## Selector
+
+Copia `.harness/examples/ci-map.json` a una ruta propia del proyecto, por ejemplo `scripts/ci-map.json`, y adapta las familias.
+Cada `paths` contiene rutas exactas o prefijos de directorio terminados en `/`. Cada `tests` contiene patrones que interpreta el
+runner del stack. `smoke` contiene las pruebas que se ejecutan siempre en un PR seleccionado. Una ruta puede afectar varias
+familias. El resultado conserva el orden del mapa y elimina patrones repetidos.
+
+```sh
+node .harness/ci-scope.mjs --event pull_request --base SHA_BASE --head SHA_HEAD --config scripts/ci-map.json
+```
+
+El único stdout es JSON con `mode` (`full` o `affected`), `reason`, `tests` y `families`. Los SHA son commits completos. El checkout
+necesita ambas revisiones y su ancestro común, por ejemplo con `fetch-depth: 0`. Se comparan los tres puntos de Git, sin detectar
+renombrados, de modo que se evalúan tanto la ruta retirada como la nueva.
+
+El selector devuelve `full` si el mapa falta o es inválido, si no puede leer el diff, si este está vacío o si encuentra una ruta
+sin familia. También protege siempre `.github/`, `.harness/`, `bin/`, los archivos de configuración/esquema/manifiesto del arnés,
+`init.sh`, `init.ps1`, `scripts/verify.sh`, el propio mapa y las rutas de `sensitive`. Antes de añadir una familia, contrasta las
+dependencias entre sus módulos y pruebas. Los archivos de dependencias, migraciones, contratos compartidos y generadores deben
+figurar en `sensitive` si un cambio puede afectar al conjunto.
+
+El esquema es `.harness/ci-map.schema.json`. El selector valida el mapa en ejecución y falla hacia la batería completa. El
+workflow debe tratar también cualquier fallo del selector o JSON inesperado como `full`, o fallar el check.
+
+## Ejemplo de integración
+
+`.harness/examples/ci-selective.yml` muestra un proyecto Node con `node --test`, un job de selección, un check final fijo y un
+reportero aislado. Adapta los comandos al stack, la imagen y los runners a los del repositorio. La selección controla tests y
+mutación. Los checks rápidos obligatorios de cada proyecto siguen ejecutándose en ambos modos. En la plantilla, los tests del
+motor y propagación siguen completos en cada PR porque son pequeños.
+
+La ejecución nocturna del ejemplo es a las 03:17 UTC. GitHub puede retrasarla. Usa el mismo grupo de concurrencia de `main` para
+el push y el nocturno, y conserva un check final con `always()` que rechace fallo, cancelación o salto de cualquier job requerido.
+
+## Incidencias de main
+
+El job aislado necesita `contents: read`, `actions: read` e `issues: write`. El resto conserva permisos de lectura. Ejecuta el
+reportero solo para `push` o `schedule` de `main`, con código obtenido del commit de esa ejecución. Usa un grupo de concurrencia
+fijo por workflow para serializar sus escrituras. El ejemplo utiliza estos permisos dentro del mismo workflow y evita
+`pull_request_target` y la ejecución privilegiada de código o artefactos de PR.
+
+```sh
+node .harness/ci-report.mjs --event push --branch main --workflow 'Harness CI' --status failure --run-url URL_DEL_RUN
+```
+
+`GITHUB_TOKEN` y `GITHUB_REPOSITORY` se pasan por entorno. El reportero consulta la API de Actions para verificar workflow,
+evento, rama y repositorio de origen. Usa `run_number` y `run_attempt` y los resultados posteriores completados para ignorar resultados antiguos. Una ejecución posterior pendiente o cancelada conserva el aviso del fallo anterior. Busca todas las páginas
+de issues con la etiqueta `harness-ci`, mediante un marcador estable por workflow. Un fallo crea o reabre la misma issue y
+actualiza su cuerpo. Una ejecución correcta la cierra. Los reintentos idénticos conservan la issue sin volver a escribirla.
+
+La incidencia enlaza el run para que el responsable pueda aplicar el arreglo o la reversión. El reportero conserva el fallo del
+check si GitHub rechaza sus operaciones. No hace cambios en el código del proyecto.
