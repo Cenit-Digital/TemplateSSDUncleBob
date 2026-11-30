@@ -1,0 +1,19 @@
+{
+  "$schema": "./ci-map.schema.json",
+  "version": 1,
+  "affectedRunner": ["node", "--test"],
+  "smoke": [".harness/test/ci-scope.test.mjs"],
+  "sensitive": ["scripts/", "package.json", "package-lock.json", "pnpm-lock.yaml"],
+  "families": [
+    {
+      "name": "documentacion-arnes",
+      "paths": ["docs/configuration.md", "docs/mutation-testing.md", "docs/tooling.md"],
+      "tests": [".harness/test/engine.test.mjs"]
+    },
+    {
+      "name": "documentacion-ci",
+      "paths": ["docs/ci-selectiva.md"],
+      "tests": [".harness/test/ci-report.test.mjs"]
+    }
+  ]
+}

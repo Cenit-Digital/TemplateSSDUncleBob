@@ -6,7 +6,7 @@ exigen la batería completa, incluida la mutación y los escaneos que el stack d
 
 ## Selector
 
-Copia `.harness/examples/ci-map.json` a una ruta propia del proyecto, por ejemplo `scripts/ci-map.json`, y adapta las familias.
+La CI activa lee `.harness/ci-map.json`, que pertenece al proyecto. Adapta sus familias y las pruebas de humo. El ejemplo `.harness/examples/ci-map.json` muestra un mapa para otro stack.
 Cada `paths` contiene rutas exactas o prefijos de directorio terminados en `/`. Cada `tests` contiene patrones que interpreta el
 runner del stack. `smoke` contiene las pruebas que se ejecutan siempre en un PR seleccionado. Una ruta puede afectar varias
 familias. El resultado conserva el orden del mapa y elimina patrones repetidos.
@@ -32,8 +32,7 @@ workflow debe tratar también cualquier fallo del selector o JSON inesperado com
 
 `.harness/examples/ci-selective.yml` muestra un proyecto Node con `node --test`, un job de selección, un check final fijo y un
 reportero aislado. Adapta los comandos al stack, la imagen y los runners a los del repositorio. La selección controla tests y
-mutación. Los checks rápidos obligatorios de cada proyecto siguen ejecutándose en ambos modos. En la plantilla, los tests del
-motor y propagación siguen completos en cada PR porque son pequeños.
+mutación. Los checks rápidos obligatorios de cada proyecto siguen ejecutándose en ambos modos. El mapa puede declarar `affectedRunner`, un vector de ejecutable y argumentos fijos, por ejemplo `["python3", "-m", "pytest", "--"]` o `["node", "--test"]`. El adaptador añade los patrones seleccionados como argumentos separados mediante `execFile`, sin shell ni interpolación. Las pruebas pueden vivir en cualquier directorio del producto; los patrones no pueden comenzar por `-`. El ejecutor debe soportar tanto el humo como las familias del mapa. Si falta o no es válido, se usa la batería completa. Un fallo al ejecutar las pruebas falla el check. En ambos modos ejecuta la instalación y el lint declarados. En modo completo el arnés comprueba el entorno (`init --environment-only`) y ejecuta explícitamente lint, tests, build y cada objetivo de mutación configurado, incluso si el producto usa otro layout. `init` sin la opción conserva su comportamiento habitual. El check independiente de Motor sigue presente: ejecuta su suite en modo completo o si la selección incluye sus pruebas; en un PR de producto ajeno al motor termina correctamente sin repetirlas. También comprueba vulnerabilidades y configuración con Trivy y somete el selector a mutación real.
 
 La ejecución nocturna del ejemplo es a las 03:17 UTC. GitHub puede retrasarla. Usa el mismo grupo de concurrencia de `main` para
 el push y el nocturno, y conserva un check final con `always()` que rechace fallo, cancelación o salto de cualquier job requerido.

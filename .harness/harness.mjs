@@ -247,8 +247,9 @@ function cmdInit() {
   // Lint y tests no corren sobre un árbol vacío (clon limpio): muchos linters salen
   // distinto de 0 sin ficheros. Los tests se buscan en `tests` Y en `src`: Go y Rust
   // los colocan junto al código.
+  const environmentOnly = process.argv.includes('--environment-only');
   const hasCode = dirHasFiles(cfg.paths.tests) || dirHasFiles(cfg.paths.src);
-  if (cfg.commands.lint) {
+  if (cfg.commands.lint && !environmentOnly) {
     rule('3. Lint');
     if (!hasCode) {
       warn(`Sin código todavía en ${cfg.paths.tests}/ ni ${cfg.paths.src}/ (nada que lintar)`);
@@ -262,7 +263,9 @@ function cmdInit() {
   }
 
   rule(cfg.commands.lint ? '4. Tests' : '3. Tests');
-  if (!cfg.commands.test) {
+  if (environmentOnly) {
+    ok('Comprobación de entorno; comandos de proyecto separados.');
+  } else if (!cfg.commands.test) {
     warn('No hay comando de tests declarado (commands.test vacío)');
   } else if (!hasCode) {
     warn(`Sin código todavía en ${cfg.paths.tests}/ ni ${cfg.paths.src}/ (nada que testear)`);
@@ -373,6 +376,7 @@ function help() {
   node .harness/harness.mjs <comando>
 
   ${bold('init')}     Verifica entorno, ficheros base, lint y tests.
+  install, lint, build   Ejecutan su comando configurado, si existe.
   ${bold('test')}     Ejecuta config.commands.test.
   ${bold('mutate')}   Ejecuta la prueba de mutación (config.commands.mutate [target]).
   ${bold('verify')}   init + mutación completa (verificación de entrega).
@@ -391,6 +395,12 @@ function cmdDoctor() {
 }
 
 const COMMANDS = { init: cmdInit, test: cmdTest, mutate: cmdMutate, verify: cmdVerify, doctor: cmdDoctor, help };
+for (const stage of ['install', 'lint', 'build']) {
+  COMMANDS[stage] = () => {
+    const cfg = loadConfig();
+    process.exit(runEcho(cfg.commands[stage], cfg.tokens));
+  };
+}
 try {
   if (!Object.hasOwn(COMMANDS, cmd)) {
     fail(`Comando desconocido: ${cmd}`);
