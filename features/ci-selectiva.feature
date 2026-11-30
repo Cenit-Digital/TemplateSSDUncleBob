@@ -19,3 +19,8 @@ Feature: CI conservadora por alcance del PR
     When se reintenta la notificación
     Then se conserva una sola incidencia y su enlace al run
     And una recuperación la cierra y un resultado anterior no la reabre
+
+  Scenario: Un aviso retrasado tras un reintento
+    Given un intento fallido y un segundo intento correcto de la misma ejecución
+    When llega el aviso del primer intento después del segundo
+    Then el reportero descarta el aviso sin crear ni reabrir una incidencia
