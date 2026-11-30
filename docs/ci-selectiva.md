@@ -46,10 +46,10 @@ fijo por workflow para serializar sus escrituras. El ejemplo utiliza estos permi
 `pull_request_target` y la ejecución privilegiada de código o artefactos de PR.
 
 ```sh
-node .harness/ci-report.mjs --event push --branch main --workflow 'Harness CI' --status failure --run-url URL_DEL_RUN
+node .harness/ci-report.mjs --event push --branch main --workflow 'Harness CI' --status failure --run-url URL_DEL_RUN --attempt NUMERO_DE_INTENTO
 ```
 
-`GITHUB_TOKEN` y `GITHUB_REPOSITORY` se pasan por entorno. El reportero consulta la API de Actions para verificar workflow,
+`GITHUB_TOKEN` y `GITHUB_REPOSITORY` se pasan por entorno. En Actions el intento se obtiene del evento de origen: `workflow_run.run_attempt` del payload en un workflow separado y `GITHUB_RUN_ATTEMPT` al informar desde la propia ejecución. Fuera de Actions se indica con `--attempt`. El reportero consulta la API de Actions para verificar workflow,
 evento, rama y repositorio de origen. Usa `run_number` y `run_attempt` y los resultados posteriores completados para ignorar resultados antiguos. Una ejecución posterior pendiente o cancelada conserva el aviso del fallo anterior. Busca todas las páginas
 de issues con la etiqueta `harness-ci`, mediante un marcador estable por workflow. Un fallo crea o reabre la misma issue y
 actualiza su cuerpo. Una ejecución correcta la cierra. Los reintentos idénticos conservan la issue sin volver a escribirla.

@@ -2,6 +2,7 @@
 // Una incidencia persistente por workflow: reintentar actualiza, recuperar cierra.
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 export async function report(options, request) {
@@ -9,6 +10,7 @@ export async function report(options, request) {
   if (!['push', 'schedule'].includes(event) || branch !== 'main' || !['failure', 'success'].includes(status)) return { action: 'skipped' };
   if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo || '') || !token
       || typeof workflow !== 'string' || !workflow.trim() || workflow.length > 150 || /[\r\n]/.test(workflow)) throw new Error('Configuración del reportero no válida');
+  if (!Number.isSafeInteger(options.attempt) || options.attempt < 1) throw new Error('Intento de origen no válido');
   const prefix = `/repos/${repo}`;
   const expected = `https://github.com/${repo}/actions/runs/`;
   if (typeof runUrl !== 'string' || !runUrl.startsWith(expected) || !/^[0-9]+$/.test(runUrl.slice(expected.length))) throw new Error('URL del run no válida');
@@ -24,6 +26,8 @@ export async function report(options, request) {
   if (run.name !== workflow || run.event !== event || run.head_branch !== branch
       || run.repository?.full_name !== repo || run.head_repository?.full_name !== repo
       || !Number.isSafeInteger(run.workflow_id) || !Number.isSafeInteger(run.run_number) || !Number.isSafeInteger(run.run_attempt)) throw new Error('El run no pertenece al workflow de main indicado');
+  if (run.run_attempt > options.attempt) return { action: 'stale' };
+  if (run.run_attempt !== options.attempt) throw new Error('El intento de origen no coincide con Actions');
   const newerThan = (number, attempt) => number > run.run_number || (number === run.run_number && attempt > run.run_attempt);
   const history = await api('GET', `${prefix}/actions/workflows/${run.workflow_id}/runs?branch=main&per_page=100`);
   if (!Array.isArray(history.workflow_runs)) throw new Error('Historial de ejecuciones no válido');
@@ -65,11 +69,18 @@ export async function report(options, request) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
     const options = { repo: process.env.GITHUB_REPOSITORY, token: process.env.GITHUB_TOKEN };
-    const names = { '--event': 'event', '--branch': 'branch', '--workflow': 'workflow', '--status': 'status', '--run-url': 'runUrl' };
+    const names = { '--event': 'event', '--branch': 'branch', '--workflow': 'workflow', '--status': 'status', '--run-url': 'runUrl', '--attempt': 'attempt' };
     for (let i = 2; i < process.argv.length; i += 2) {
       const name = names[process.argv[i]];
       if (!name || !process.argv[i + 1] || options[name] !== undefined) throw new Error('Opciones del reportero no válidas');
       options[name] = process.argv[i + 1];
+    }
+    if (options.attempt === undefined && process.env.GITHUB_EVENT_NAME === 'workflow_run') {
+      const payload = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
+      if (payload.workflow_run?.html_url !== options.runUrl) throw new Error('El evento corresponde a otra ejecución');
+      options.attempt = payload.workflow_run.run_attempt;
+    } else {
+      options.attempt = Number(options.attempt ?? process.env.GITHUB_RUN_ATTEMPT);
     }
     console.log(JSON.stringify(await report(options)));
   } catch (error) { console.error(error.message); process.exitCode = 1; }
