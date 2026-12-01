@@ -15,6 +15,7 @@
     ".harness/harness.mjs",
     ".harness/ci-scope.mjs",
     ".harness/ci-template.mjs",
+    ".harness/scan-secrets.sh",
     ".harness/ci-report.mjs",
     ".harness/ci-map.schema.json",
     ".harness/examples/",

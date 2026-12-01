@@ -95,7 +95,10 @@ test('el workflow admite solo pruebas verificables y los controles completos lle
   const yaml = fs.readFileSync('.github/workflows/harness-ci.yml', 'utf8');
   for (const texto of [
     'fetch-depth: 0',
-    'gitleaks',
+    'safe.directory',
+    '- *checkout_git',
+    '.harness/scan-secrets.sh',
+    '.harness/test/probar-historial.mjs',
     'trivy fs',
     'ci-template.mjs plan',
     'ci-template.mjs proyecto',
