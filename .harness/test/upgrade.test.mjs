@@ -442,9 +442,25 @@ test('el manifiesto real clasifica cada fichero rastreado en exactamente una cat
   assert.ok(files[m.blockSource], `blockSource ${m.blockSource} no es un fichero rastreado`);
 });
 
-test('docs/architecture.md y docs/conventions.md son del proyecto: un derivado con contenido propio no muestra deriva y --apply no los reemplaza', () => {
+test('el observador heredado sigue al productor de diseño en main con el intento del evento', () => {
+  const producer = readRepo('.github/workflows/impeccable.yml').match(/^name: (.+)$/m)[1];
+  const observer = readRepo('.github/workflows/incidencias-ci.yml');
+  assert.match(observer, /^  workflow_run:/m);
+  assert.ok(observer.includes(`workflows: ['${producer}']`));
+  assert.match(observer, /branches: \[main\]/);
+  assert.match(observer, /types: \[completed\]/);
+  const own = "vars.CI_RUNNER == 'cenit-runners' && github.event.repository.private && github.repository_owner == 'Cenit-Digital'";
+  assert.ok(observer.includes(own + ' &&') && observer.includes('!(' + own + ') &&'));
+  assert.match(observer, /workflow_run\.head_repository\.full_name == github\.repository/);
+  assert.match(observer, /URL_RUN: \$\{\{ github\.event\.workflow_run\.html_url \}\}/);
+  assert.match(observer, /node \.harness\/ci-report\.mjs/);
+  assert.doesNotMatch(observer, /--attempt|GITHUB_RUN_ATTEMPT/);
+});
+
+test('los documentos y el observador de CI propios del derivado se conservan al aplicar una actualización', () => {
   const m = JSON.parse(fs.readFileSync(path.join(REPO, 'harness.manifest.json'), 'utf8'));
-  const mine = { 'docs/architecture.md': '# Arquitectura de mi proyecto\n', 'docs/conventions.md': '# Convenciones de mi proyecto\n' };
+  const mine = { 'docs/architecture.md': '# Arquitectura de mi proyecto\n', 'docs/conventions.md': '# Convenciones de mi proyecto\n',
+    '.github/workflows/incidencias-ci.yml': 'name: Avisos de mi proyecto\n' };
   for (const f of Object.keys(mine)) {
     assert.ok(m.project.includes(f), `${f} no está en project`);
     assert.ok(!m.template.includes(f), `${f} sigue en template`);

@@ -27,7 +27,8 @@
   "project": [
     ".editorconfig", ".gitattributes", ".gitignore", ".github/CODEOWNERS", ".github/workflows/harness-ci.yml",
     "LICENSE", "README.md", "docs/architecture.md", "docs/conventions.md",
-    "features/", "src/", "tests/"
+    "features/", "src/", "tests/",
+    ".github/workflows/incidencias-ci.yml"
   ],
   "excluded": [
     ".agents/skills/bash-defensive-patterns/", ".github/AUTONOMOUS.md", ".github/workflows/autonomous-evolve.yml",

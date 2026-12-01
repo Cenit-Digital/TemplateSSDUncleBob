@@ -24,3 +24,9 @@ Feature: CI conservadora por alcance del PR
     Given un intento fallido y un segundo intento correcto de la misma ejecución
     When llega el aviso del primer intento después del segundo
     Then el reportero descarta el aviso sin crear ni reabrir una incidencia
+
+  Scenario: El proyecto nuevo hereda el aviso de diseño
+    Given un repositorio creado a partir de la plantilla
+    When termina su workflow de diseño en main
+    Then el observador remite el resultado al reportero compartido
+    And el proyecto conserva sus propias suscripciones al actualizar el arnés
