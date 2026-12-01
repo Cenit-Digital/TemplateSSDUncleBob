@@ -762,6 +762,19 @@ test('el detector de setup-node distingue los pasos con el caché automático de
   assert.deepEqual(ok('      - uses: actions/checkout@v5\n        with:\n          package-manager-cache: false\n'), []);
 });
 
+test('los workflows distribuidos fijan setup-node a una revisión sin el DEP0040 de v5', () => {
+  for (const workflow of ['harness-ci', 'impeccable', 'pr-body']) {
+    const source = fs.readFileSync(path.join(REPO, '.github/workflows', workflow + '.yml'), 'utf8');
+    const steps = setupNodeSteps(source);
+    assert.ok(steps.length > 0, workflow);
+    for (const { line } of steps) {
+      const use = source.split(/\r?\n/)[line - 1];
+      assert.match(use, /actions\/setup-node@[a-f0-9]{40}(?:\s|$)/, workflow);
+      assert.ok(!use.includes('a0853c24544627f65ddf259abe73b1d18a591444'), workflow);
+    }
+  }
+});
+
 test('todo paso actions/setup-node de los workflows desactiva el caché automático (con pnpm en el derivado falla antes de llegar al script)', () => {
   const flows = git(REPO, 'ls-files', '-z').split('\0').filter((f) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f));
   const found = {};
