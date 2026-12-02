@@ -48,3 +48,18 @@ No se adoptan la wiki `02-DOCS`, `01-TOOLS`, el catálogo de skills ni la autoac
   actualización del arnés en un derivado necesita esa aprobación.
 - La versión de la plantilla deja de deducirse de los commits: está en `.harness/plantilla.json` y la lee `doctor`.
 - Para publicar una versión, `.harness/plantilla.json` de la plantilla debe llevar la misma versión que el tag.
+
+## v0.8.1: lo que enseñó el primer despliegue
+
+Antes de propagar la v0.8.0 se comparó cada fichero que difería en los 15 derivados con todas las versiones de la plantilla
+**[M]**. Lo que coincidía con una versión antigua estaba solo desfasado; lo que no coincidía con ninguna era una mejora o una
+personalización local, y la v0.8.1 la recoge antes de propagar nada:
+
+- `harness.manifest.json` ya no se sustituye a ciegas: se conservan las entradas `project` que añadió el derivado (los tests
+  de KubernetesInfrastructure comprueban las suyas y se habrían roto).
+- La guarda de los repos de Nails pasa a la plantilla: un PR que viene de un fork nunca corre en los runners propios
+  (`pr-body.yml` e `impeccable.yml`; `harness-ci.yml` ya la tenía), con un test que la exige en todo workflow.
+- Toda acción de los workflows va fijada por SHA con su versión en un comentario (`actions/checkout` v7.0.1, como ya hacía
+  KubernetesInfrastructure), también con un test.
+- La documentación de CI propia de un proyecto va en `docs/ci-proyecto.md` (Actas y WebNails la tenían en el fichero de la
+  plantilla).

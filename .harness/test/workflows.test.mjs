@@ -1,0 +1,66 @@
+// workflows.test.mjs — Reglas de seguridad de los workflows de la plantilla (los que se propagan y los suyos).
+//
+//   node --test .harness/test/workflows.test.mjs
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const DIR = path.join(REPO, '.github', 'workflows');
+const FLOWS = fs.readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f)).map((f) => [f, fs.readFileSync(path.join(DIR, f), 'utf8').replace(/\r\n/g, '\n')]);
+
+/** Jobs de primer nivel bajo `jobs:` con su texto (hasta el siguiente job). */
+function jobs(text) {
+  const out = [];
+  const body = text.slice(text.indexOf('\njobs:\n') + 7);
+  for (const chunk of body.split(/\n(?=  [A-Za-z0-9_-]+:\n)/)) {
+    const name = /^ {2}([A-Za-z0-9_-]+):/.exec(chunk)?.[1];
+    if (name) out.push({ name, text: chunk });
+  }
+  return out;
+}
+
+test('el detector de jobs separa cada job con su texto', () => {
+  const j = jobs('on: x\njobs:\n  a:\n    runs-on: r\n    if: x\n  b-propio:\n    runs-on: cenit-runners\n');
+  assert.deepEqual(j.map((x) => x.name), ['a', 'b-propio']);
+  assert.match(j[1].text, /cenit-runners/);
+});
+
+test('ningún job de los runners propios corre con el código de un PR que viene de un fork', () => {
+  let vistos = 0;
+  for (const [f, text] of FLOWS) {
+    if (!/^\s{2}pull_request:/m.test(text)) continue; // pull_request_target corre el código de la base, no el del PR
+    for (const j of jobs(text)) {
+      if (!/runs-on: cenit-runners/.test(j.text)) continue;
+      vistos++;
+      // Vale la forma directa (== en el propio) o la negada del gemelo: !( … || head.repo.full_name != github.repository).
+      assert.match(j.text, /head\.repo\.full_name == github\.repository|!\([^\n]*head\.repo\.full_name != github\.repository/, `${f} → ${j.name}: un PR de un fork no debe llegar a cenit-runners`);
+    }
+  }
+  assert.ok(vistos >= 3, `el detector solo vio ${vistos} jobs propios con pull_request: la comprobación no vale`);
+});
+
+test('el gemelo de GitHub recoge los PR de fork que el propio rechaza, para que el check no desaparezca', () => {
+  for (const [f, text] of FLOWS) {
+    if (!/^\s{2}pull_request:/m.test(text)) continue;
+    const js = jobs(text);
+    for (const j of js.filter((x) => /runs-on: cenit-runners/.test(x.text) && x.name.endsWith('-propio'))) {
+      const gemelo = js.find((x) => x.name === j.name.replace(/-propio$/, ''));
+      assert.ok(gemelo, `${f}: ${j.name} sin gemelo`);
+      assert.match(gemelo.text, /head\.repo\.full_name != github\.repository/, `${f} → ${gemelo.name}: debe correr para los PR de fork`);
+    }
+  }
+});
+
+test('toda acción externa va fijada por un SHA de 40 caracteres, con su versión en un comentario', () => {
+  for (const [f, text] of FLOWS) {
+    for (const m of text.matchAll(/uses: ([^\s@]+)@(\S+)(.*)$/gm)) {
+      if (m[1].startsWith('./')) continue;
+      assert.match(m[2], /^[0-9a-f]{40}$/, `${f}: ${m[1]}@${m[2]} no está fijada por SHA`);
+      assert.match(m[3], /# v\d/, `${f}: ${m[1]} sin la versión en el comentario`);
+    }
+  }
+});
