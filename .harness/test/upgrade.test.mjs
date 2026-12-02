@@ -865,7 +865,7 @@ test('AGENTS.md tiene menos de 200 líneas (se carga entero en cada sesión)', (
   assert.ok(n < 200, `AGENTS.md tiene ${n} líneas; debe tener menos de 200 (el objetivo, unas 100)`);
 });
 
-test('la parte del proyecto de AGENTS.md no cita el ADR ni el seguimiento retirado', () => {
+test('la parte del proyecto de AGENTS.md no cita el ADR ni el seguimiento retirado', { skip: SOLO_PLANTILLA }, () => {
   const text = projectPart(readRepo('AGENTS.md'));
   const hit = /\badr\b|docs\/decisiones/i.exec(text) ?? /\bD\d{1,2}\b/.exec(text) ?? /feature_list|progress\/|project-spec|una sola feature/i.exec(text);
   assert.equal(hit, null, `AGENTS.md cita «${hit?.[0]}», que los derivados no tienen o está retirado`);
