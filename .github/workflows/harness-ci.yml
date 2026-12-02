@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - &checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -86,7 +86,7 @@ jobs:
       - &tests_plantilla
         name: Suite completa de la plantilla
         if: steps.alcance.outputs.mode == 'full'
-        run: node --test .harness/test/upgrade.test.mjs .harness/test/pr-body.test.mjs .harness/test/impeccable-gate.test.mjs .harness/test/ci-scope.test.mjs .harness/test/ci-report.test.mjs .harness/test/ci-template.test.mjs .harness/test/riesgo.test.mjs .harness/test/doctor.test.mjs
+        run: node --test .harness/test/upgrade.test.mjs .harness/test/pr-body.test.mjs .harness/test/impeccable-gate.test.mjs .harness/test/ci-scope.test.mjs .harness/test/ci-report.test.mjs .harness/test/ci-template.test.mjs .harness/test/riesgo.test.mjs .harness/test/doctor.test.mjs .harness/test/workflows.test.mjs
       - &mutacion
         name: Mutación de la lógica del selector
         if: ${{ !cancelled() && steps.alcance.outputs.mode == 'full' }}

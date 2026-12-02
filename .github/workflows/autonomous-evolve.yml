@@ -66,7 +66,7 @@ jobs:
     timeout-minutes: 90
     steps:
       - name: Checkout (historial completo para ramas y PR)
-        uses: actions/checkout@v5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
@@ -114,7 +114,7 @@ jobs:
 
       - name: Claude Code — un ciclo de evolución autónoma
         if: ${{ steps.guarda_pr.outputs.seguir == 'true' }}
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@9f8ede8e419ef9c96137a6e6da7e943d25a08412 # v1.0.292
         with:
           # Mismo token que en DocsTemplateSSDUncleBob (ligado a tu cuenta, no
           # al repo). Debe darse de alta como secret AQUÍ también: los secrets

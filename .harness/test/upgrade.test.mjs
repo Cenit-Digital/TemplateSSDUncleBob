@@ -1462,3 +1462,43 @@ test('--plan: el comando que sugiere repite el perfil y los --replace-json, y ap
   assert.equal(rd(p, 'cfg.json'), '{"k":1}\n');
   assert.equal(verDe(p).perfil, 'completo');
 });
+
+// --- v0.8.1: el manifiesto conserva las entradas `project` propias del derivado ---
+const tplM = () => tplV({ template: [...MANIFEST.template, 'harness.manifest.json'] });
+const manifiestoDe = (p) => JSON.parse(rd(p, 'harness.manifest.json'));
+
+test('manifiesto: las entradas project que añadió el derivado se conservan al aplicar, y luego no hay deriva', () => {
+  const t = tplM();
+  const tm = JSON.parse(rd(t, 'harness.manifest.json'));
+  const p = proj({ 'harness.manifest.json': JSON.stringify({ ...tm, project: [...tm.project, 'mio/', 'scripts/propio.py'], description: 'vieja' }) });
+  const r = exec(t, p, APPLY);
+  assert.equal(r.code, 0, r.out);
+  const m = manifiestoDe(p);
+  assert.deepEqual(m.project, [...tm.project, 'mio/', 'scripts/propio.py']);
+  assert.equal(m.description, tm.description, 'lo demás es de la plantilla');
+  git(p, 'commit', '-qm', 'aplicado'); // solo el índice: --apply ya añadió lo aplicado
+  const otra = run(t, p);
+  assert.equal(otra.code, 0, otra.out);
+});
+
+test('manifiesto: una entrada project del derivado que la plantilla clasifica de otra forma se descarta con aviso', () => {
+  const t = tplM();
+  const tm = JSON.parse(rd(t, 'harness.manifest.json'));
+  const p = proj({ 'harness.manifest.json': JSON.stringify({ ...tm, project: [...tm.project, 'dir/b.txt', '../fuera', 'mio.txt'] }) });
+  const r = exec(t, p, APPLY);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /la plantilla clasifica de otra forma \(se descartan\): dir\/b\.txt, \.\.\/fuera/);
+  assert.deepEqual(manifiestoDe(p).project, [...tm.project, 'mio.txt']);
+});
+
+test('manifiesto: sin entradas propias se escribe el de la plantilla byte a byte, y uno roto se sustituye con aviso', () => {
+  const t = tplM();
+  const p = proj({ 'harness.manifest.json': '{"version":1,"project":["proj.txt"]}' });
+  assert.equal(exec(t, p, APPLY).code, 0);
+  assert.equal(rd(p, 'harness.manifest.json'), rd(t, 'harness.manifest.json'));
+  const q = proj({ 'harness.manifest.json': '{roto' });
+  const r = exec(t, q, APPLY);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /no es JSON válido: se sustituye/);
+  assert.equal(rd(q, 'harness.manifest.json'), rd(t, 'harness.manifest.json'));
+});

@@ -57,3 +57,8 @@ Los repositorios nuevos reciben `.github/workflows/incidencias-ci.yml`. Observa 
 
 La incidencia enlaza el run para que el responsable pueda aplicar el arreglo o la reversión. El reportero conserva el fallo del
 check si GitHub rechaza sus operaciones. No hace cambios en el código del proyecto.
+
+## La CI propia de cada proyecto
+
+Este documento es de la plantilla y `harness-upgrade` lo sustituye en cada actualización. Lo que sea solo de tu proyecto (sus
+familias, sus tiempos, sus integraciones) va en `docs/ci-proyecto.md`, que es del proyecto y nadie pisa.

@@ -113,12 +113,13 @@ const job = (id) => {
 };
 const condicion = (bloque) => bloque.match(/^ {4}if: \$\{\{ (.+) \}\}$/m)?.[1];
 
-test('pr-body.yml: un job en runners de GitHub sin CI_RUNNER=cenit-runners y su gemelo en los propios con ella', () => {
+test('pr-body.yml: un job en runners de GitHub sin CI_RUNNER=cenit-runners (o con un PR de fork) y su gemelo en los propios con ella', () => {
   const comun = "!github.event.pull_request.draft && github.event.pull_request.user.type != 'Bot'";
   const github = job('body');
   const propio = job('body-propio');
-  assert.equal(condicion(github), `${comun} && vars.CI_RUNNER != 'cenit-runners'`);
-  assert.equal(condicion(propio), `${comun} && vars.CI_RUNNER == 'cenit-runners'`);
+  // Un PR que viene de un fork nunca llega a los runners propios: lo recoge el job de GitHub.
+  assert.equal(condicion(github), `${comun} && (vars.CI_RUNNER != 'cenit-runners' || github.event.pull_request.head.repo.full_name != github.repository)`);
+  assert.equal(condicion(propio), `${comun} && vars.CI_RUNNER == 'cenit-runners' && github.event.pull_request.head.repo.full_name == github.repository`);
   assert.match(github, /^ {4}runs-on: ubuntu-latest$/m);
   assert.match(propio, /^ {4}runs-on: cenit-runners$/m);
   assert.match(propio, /^ {4}timeout-minutes: [1-9]\d*$/m);

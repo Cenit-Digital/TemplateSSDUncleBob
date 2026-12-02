@@ -25,6 +25,9 @@
 // versión está. Perfiles: `perfiles.<nombre>` limita lo que se propaga a esas entradas (p. ej. `minimo`, para los repos
 // sin código de aplicación); sin perfil, o con `completo`, se propaga todo. El perfil sale de --perfil o, si no se da,
 // del versionFile del proyecto; un perfil distinto de `completo` no compara los JSON mixtos.
+// El propio harness.manifest.json es de la plantilla, pero no se pisa a ciegas: se conservan, al final de `project`, las
+// entradas `project` que el derivado añadió (sus ficheros, que sus tests pueden leer), salvo las que la plantilla clasifica
+// en otra categoría, que se descartan con aviso.
 // Un fichero `optional` del manifiesto es de la plantilla pero no se exige: se compara y se reemplaza
 // solo si existe en el proyecto; si falta no es deriva y --apply no lo crea.
 // Salida: 0 sin deriva (o aplicado) · 1 deriva en ficheros de plantilla o en el bloque (o
@@ -47,6 +50,8 @@ const USAGE = 'Uso: node scripts/harness-upgrade.mjs --check | --diff | --plan |
 const DEFAULT_REPO = 'https://github.com/Cenit-Digital/TemplateSSDUncleBob.git';
 const MODES = ['--check', '--diff', '--plan', '--apply'];
 const COMPLETO = 'completo';
+const MANIFEST = 'harness.manifest.json';
+const CATEGORIES = ['template', 'optional', 'executable', 'mixedBlock', 'mixedJson', 'project', 'excluded'];
 const ROOT = process.cwd();
 const die = (msg) => { throw new Error(msg); };
 
@@ -226,6 +231,27 @@ function showDiff(tmp, rel, next) {
   spawnSync('git', ['--no-pager', 'diff', '--no-index', '--no-ext-diff', '--no-color', '--ignore-cr-at-eol', '--', `old/${rel}`, `new/${rel}`], { cwd: stage, stdio: 'inherit' });
 }
 
+/**
+ * El manifiesto que le toca al derivado: el de la plantilla y, al final de `project`, las entradas `project` que el derivado
+ * añadió (sus ficheros propios, que sus tests o su CI pueden leer). Se descartan, con aviso, las que no son rutas seguras o
+ * que la plantilla ya clasifica en otra categoría (la plantilla manda). Sin entradas propias, el texto de la plantilla tal cual.
+ */
+function mergedManifest(templateText, projectText, m) {
+  let mine;
+  try { mine = JSON.parse(projectText); } catch { warn(`${MANIFEST} del proyecto no es JSON válido: se sustituye por el de la plantilla.`); return templateText; }
+  const own = Array.isArray(mine?.project) ? mine.project.filter((e) => !m.project.includes(e)) : [];
+  const others = CATEGORIES.filter((k) => k !== 'project').flatMap((k) => m[k] ?? []);
+  const keep = [];
+  const dropped = [];
+  for (const e of [...new Set(own)]) {
+    if (safe(e) && !others.some((x) => covers(x, e) || covers(e, x))) keep.push(e);
+    else dropped.push(e);
+  }
+  if (dropped.length) warn(`${MANIFEST}: entradas «project» del proyecto que la plantilla clasifica de otra forma (se descartan): ${dropped.join(', ')}`);
+  if (keep.length === 0) return templateText;
+  return `${JSON.stringify({ ...JSON.parse(templateText), project: [...m.project, ...keep] }, null, 2)}\n`;
+}
+
 /** {version, perfil} del versionFile del proyecto, o null si no existe; aborta si no es JSON válido. */
 function readVersion(rel) {
   const p = path.join(ROOT, rel);
@@ -336,6 +362,12 @@ async function main() {
     for (const f of owned) {
       const mine = path.join(ROOT, f);
       if (!fs.existsSync(mine)) { fail(`falta: ${f}`); drift++; todo.set(f, true); differs.push(f); continue; }
+      if (f === MANIFEST) {
+        // El manifiesto es de la plantilla, pero las entradas `project` que el derivado añadió son suyas: se conservan.
+        const next = mergedManifest(read(path.join(tmp, f)), read(mine), m);
+        if (read(mine) !== next) { fail(`difiere: ${f}`); drift++; todo.set(f, next); differs.push(f); }
+        continue;
+      }
       if (read(mine) !== read(path.join(tmp, f))) { fail(`difiere: ${f}`); drift++; todo.set(f, true); differs.push(f); }
       if (m.executable.includes(f) && isExecutable(f) === false) { fail(`sin bit ejecutable: ${f} (git update-index --chmod=+x)`); drift++; todo.set(f, todo.get(f) ?? false); }
     }
