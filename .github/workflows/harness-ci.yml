@@ -21,7 +21,7 @@ permissions:
 
 concurrency:
   # Un grupo por PR (un push nuevo cancela el run anterior) y uno por commit fuera de los PR.
-  group: harness-${{ github.event.pull_request.number || github.ref }}
+  group: harness-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -30,35 +30,92 @@ env:
 jobs:
   root-harness:
     name: Arnés raíz (init)
-    if: vars.CI_RUNNER != 'cenit-runners' || (github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]')
+    if: vars.CI_RUNNER != 'cenit-runners' || (github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
     runs-on: ubuntu-latest
     steps:
       - &checkout
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - &setup_node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
           package-manager-cache: false # sin caché automático: falla con "packageManager: pnpm" (ver pr-body.yml)
-      - &init
-        run: node .harness/harness.mjs init
+      - &checkout_git
+        name: Autorizar el checkout montado en este job
+        run: |
+          index=${GIT_CONFIG_COUNT:-0}
+          {
+            echo "GIT_CONFIG_COUNT=$((index + 1))"
+            echo "GIT_CONFIG_KEY_$index=safe.directory"
+            echo "GIT_CONFIG_VALUE_$index=$(pwd -P)"
+          } >> "$GITHUB_ENV"
+      - &alcance
+        id: alcance
+        run: node .harness/ci-template.mjs plan
+      - &secretos
+        name: Buscar secretos en el árbol y el historial
+        env:
+          MODO: ${{ steps.alcance.outputs.mode }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          cd "$RUNNER_TEMP"
+          archivo=gitleaks_8.30.1_linux_x64.tar.gz
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/$archivo" -o "$archivo"
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $archivo" | sha256sum -c -
+          tar -xzf "$archivo" gitleaks
+          cd "$GITHUB_WORKSPACE"
+          if [ "$MODO" = full ]; then
+            node .harness/test/probar-historial.mjs "$RUNNER_TEMP/gitleaks"
+          fi
+          bash .harness/scan-secrets.sh "$RUNNER_TEMP/gitleaks" "$MODO"
+      - &manifiesto
+        name: Validar el manifiesto y la sintaxis del motor
+        run: |
+          node --check .harness/harness.mjs
+          node --check .harness/ci-template.mjs
+          node --test --test-name-pattern='el manifiesto real clasifica' .harness/test/upgrade.test.mjs
+      - &proyecto
+        name: Ejecutar los comandos y pruebas del proyecto
+        env:
+          CI_PLAN: ${{ steps.alcance.outputs.plan }}
+        run: node .harness/ci-template.mjs proyecto
       - &tests_plantilla
-        name: Tests del script de propagación, del manifiesto, del comprobador del PR, de la puerta de diseño, del riesgo y del doctor
-        run: node --test .harness/test/upgrade.test.mjs .harness/test/pr-body.test.mjs .harness/test/impeccable-gate.test.mjs .harness/test/ci-scope.test.mjs .harness/test/ci-report.test.mjs .harness/test/riesgo.test.mjs .harness/test/doctor.test.mjs
+        name: Suite completa de la plantilla
+        if: steps.alcance.outputs.mode == 'full'
+        run: node --test .harness/test/upgrade.test.mjs .harness/test/pr-body.test.mjs .harness/test/impeccable-gate.test.mjs .harness/test/ci-scope.test.mjs .harness/test/ci-report.test.mjs .harness/test/ci-template.test.mjs .harness/test/riesgo.test.mjs .harness/test/doctor.test.mjs
+      - &mutacion
+        name: Mutación de la lógica del selector
+        if: ${{ !cancelled() && steps.alcance.outputs.mode == 'full' }}
+        run: node .harness/ci-template.mjs mutar
+      - &seguridad
+        name: Comprobar dependencias y configuración con Trivy
+        if: ${{ !cancelled() && steps.alcance.outputs.mode == 'full' }}
+        run: |
+          cd "$RUNNER_TEMP"
+          archivo=trivy_0.76.0_Linux-64bit.tar.gz
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' "https://github.com/aquasecurity/trivy/releases/download/v0.76.0/$archivo" -o "$archivo"
+          echo "e24b1c51293c1b15e4ba8d45bbc7891ba053f90278ec2698f3562c993e145fe7  $archivo" | sha256sum -c -
+          tar -xzf "$archivo" trivy
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP"/trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL --exit-code 1 .
 
   engine-tests:
     name: Motor (tests)
-    if: vars.CI_RUNNER != 'cenit-runners' || (github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]')
+    if: vars.CI_RUNNER != 'cenit-runners' || (github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
     runs-on: ubuntu-latest
     steps:
       - *checkout
       - *setup_node
       - &motor
-        run: node --test .harness/test/engine.test.mjs
+        run: node .harness/ci-template.mjs motor
 
   root-harness-propio:
     name: Arnés raíz (init) (runners propios)
-    if: vars.CI_RUNNER == 'cenit-runners' && !(github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]')
+    if: vars.CI_RUNNER == 'cenit-runners' && !(github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
     runs-on: cenit-runners
     timeout-minutes: 30
     container:
@@ -71,12 +128,18 @@ jobs:
         run: mkdir -p "$HOME"
       - *checkout
       - *setup_node
-      - *init
+      - *checkout_git
+      - *alcance
+      - *secretos
+      - *manifiesto
+      - *proyecto
       - *tests_plantilla
+      - *mutacion
+      - *seguridad
 
   engine-tests-propio:
     name: Motor (tests) (runners propios)
-    if: vars.CI_RUNNER == 'cenit-runners' && !(github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]')
+    if: vars.CI_RUNNER == 'cenit-runners' && !(github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
     runs-on: cenit-runners
     timeout-minutes: 30
     container:
@@ -97,7 +160,7 @@ jobs:
     concurrency:
       group: ci-report-${{ github.workflow }}
       cancel-in-progress: false
-    runs-on: ${{ vars.CI_RUNNER == 'cenit-runners' && 'cenit-runners' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER == 'cenit-runners' && github.actor != 'renovate[bot]' && 'cenit-runners' || 'ubuntu-latest' }}
     container:
       image: docker.io/library/node:22-bookworm@sha256:82693da96a4e38b8c0e2bf0c5df58fcb86d2d25e5a235c07748f09bfa38567c2
     steps:
