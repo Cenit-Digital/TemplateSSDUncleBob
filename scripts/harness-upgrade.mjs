@@ -25,9 +25,8 @@
 // versión está. Perfiles: `perfiles.<nombre>` limita lo que se propaga a esas entradas (p. ej. `minimo`, para los repos
 // sin código de aplicación); sin perfil, o con `completo`, se propaga todo. El perfil sale de --perfil o, si no se da,
 // del versionFile del proyecto; un perfil distinto de `completo` no compara los JSON mixtos.
-// El propio harness.manifest.json es de la plantilla, pero no se pisa a ciegas: se conservan, al final de `project`, las
-// entradas `project` que el derivado añadió (sus ficheros, que sus tests pueden leer), salvo las que la plantilla clasifica
-// en otra categoría, que se descartan con aviso.
+// El propio harness.manifest.json es de la plantilla, pero no se pisa a ciegas: se adapta a los ficheros del derivado (conserva
+// sus entradas `project` y `excluded` propias y quita las de la plantilla que allí no existen; ver mergedManifest).
 // Un fichero `optional` del manifiesto es de la plantilla pero no se exige: se compara y se reemplaza
 // solo si existe en el proyecto; si falta no es deriva y --apply no lo crea.
 // Salida: 0 sin deriva (o aplicado) · 1 deriva en ficheros de plantilla o en el bloque (o
@@ -232,24 +231,37 @@ function showDiff(tmp, rel, next) {
 }
 
 /**
- * El manifiesto que le toca al derivado: el de la plantilla y, al final de `project`, las entradas `project` que el derivado
- * añadió (sus ficheros propios, que sus tests o su CI pueden leer). Se descartan, con aviso, las que no son rutas seguras o
- * que la plantilla ya clasifica en otra categoría (la plantilla manda). Sin entradas propias, el texto de la plantilla tal cual.
+ * El manifiesto que le toca al derivado: el de la plantilla, adaptado a sus ficheros, porque su CI comprueba que el manifiesto
+ * clasifica cada fichero rastreado y que cada entrada tiene ficheros.
+ * - Se conservan las entradas `project` y `excluded` que añadió el derivado (sus ficheros propios), salvo las que no son rutas
+ *   seguras o que la plantilla ya clasifica en otra categoría, que se descartan con aviso (la plantilla manda).
+ * - Se quitan las entradas `project` y `excluded` de la plantilla que no cubren ningún fichero del derivado (las que solo
+ *   existen en la plantilla, como su propio mapa de CI). Las de `template` se quedan (--apply las crea) y las `optional` también:
+ *   borrar un especialista no es deriva. Sin git no se quita nada.
+ * Si el resultado es el de la plantilla, su texto tal cual (byte a byte).
  */
 function mergedManifest(templateText, projectText, m) {
   let mine;
   try { mine = JSON.parse(projectText); } catch { warn(`${MANIFEST} del proyecto no es JSON válido: se sustituye por el de la plantilla.`); return templateText; }
-  const own = Array.isArray(mine?.project) ? mine.project.filter((e) => !m.project.includes(e)) : [];
-  const others = CATEGORIES.filter((k) => k !== 'project').flatMap((k) => m[k] ?? []);
-  const keep = [];
-  const dropped = [];
-  for (const e of [...new Set(own)]) {
-    if (safe(e) && !others.some((x) => covers(x, e) || covers(e, x))) keep.push(e);
-    else dropped.push(e);
+  const out = JSON.parse(templateText);
+  const tracked = git(['ls-files', '-z'], ROOT, true)?.split('\0').filter(Boolean) ?? null;
+  const used = (e) => tracked === null || tracked.some((f) => covers(e, f));
+  let changed = false;
+  for (const k of ['project', 'excluded']) {
+    const kept = (out[k] ?? []).filter((e) => e === m.versionFile || used(e));
+    if (kept.length !== (out[k] ?? []).length) { out[k] = kept; changed = true; }
   }
-  if (dropped.length) warn(`${MANIFEST}: entradas «project» del proyecto que la plantilla clasifica de otra forma (se descartan): ${dropped.join(', ')}`);
-  if (keep.length === 0) return templateText;
-  return `${JSON.stringify({ ...JSON.parse(templateText), project: [...m.project, ...keep] }, null, 2)}\n`;
+  const dropped = [];
+  for (const k of ['project', 'excluded']) {
+    const own = Array.isArray(mine?.[k]) ? [...new Set(mine[k])].filter((e) => !(m[k] ?? []).includes(e)) : [];
+    for (const e of own) {
+      const others = CATEGORIES.filter((c) => c !== k).flatMap((c) => out[c] ?? []);
+      if (safe(e) && used(e) && !others.some((x) => covers(x, e) || covers(e, x))) { out[k] = [...out[k], e]; changed = true; }
+      else dropped.push(e);
+    }
+  }
+  if (dropped.length) warn(`${MANIFEST}: entradas propias que la plantilla clasifica de otra forma o que no tienen ficheros (se descartan): ${dropped.join(', ')}`);
+  return changed ? `${JSON.stringify(out, null, 2)}\n` : templateText;
 }
 
 /** {version, perfil} del versionFile del proyecto, o null si no existe; aborta si no es JSON válido. */

@@ -63,3 +63,20 @@ personalización local, y la v0.8.1 la recoge antes de propagar nada:
   KubernetesInfrastructure), también con un test.
 - La documentación de CI propia de un proyecto va en `docs/ci-proyecto.md` (Actas y WebNails la tenían en el fichero de la
   plantilla).
+
+## v0.8.2: los tests de la plantilla dentro de los derivados
+
+Al abrir los primeros PR de despliegue, la CI de varios derivados falló **[M]**: conservan copias de los tests de la plantilla
+(`.harness/test/`) y de la fuente del bloque (`.harness/agents-block.md`) y las ejecutan, y la plantilla pide que su manifiesto
+clasifique cada fichero rastreado. La v0.8.2:
+
+- Adapta el manifiesto del derivado a sus ficheros: conserva sus entradas `project` y `excluded` propias y quita las de la
+  plantilla que allí no existen (las `optional` se quedan: borrar un especialista no es deriva).
+- Marca como solo de la plantilla los tests que comprueban ficheros que en un derivado son del proyecto (su `harness-ci.yml`,
+  su `incidencias-ci.yml`); fuera de la plantilla se saltan con el motivo. `workflows.test.mjs` solo mira, fuera de ella, los
+  workflows que la plantilla propaga.
+- El despliegue actualiza las copias de esos tests que el derivado conserva sin tocar, y respeta las personalizadas (las que no
+  coinciden con ninguna versión de la plantilla, como la de Transcribir, que declara ahí sus ficheros).
+
+Probado antes de publicar en seis derivados reales (Actas, Holded, Transcribir, ReunionesVdoNinja, Scrapear y Portal): 0 fallos
+en los tests que ejecuta su CI.

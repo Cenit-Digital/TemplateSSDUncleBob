@@ -7,10 +7,19 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DIR = path.join(REPO, '.github', 'workflows');
-const FLOWS = fs.readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f)).map((f) => [f, fs.readFileSync(path.join(DIR, f), 'utf8').replace(/\r\n/g, '\n')]);
+// En la plantilla, todos sus workflows; en un derivado que conserve este test, solo los que la plantilla propaga (los demás son
+// del proyecto y siguen sus propias reglas).
+const esLaPlantilla = (repo) => /(^|[/:])Cenit-Digital\/TemplateSSDUncleBob(\.git)?$/.test(repo);
+const ES_PLANTILLA = esLaPlantilla(process.env.GITHUB_REPOSITORY
+  ?? spawnSync('git', ['config', '--get', 'remote.origin.url'], { cwd: REPO, encoding: 'utf8' }).stdout.trim());
+const PROPAGADOS = new Set(JSON.parse(fs.readFileSync(path.join(REPO, 'harness.manifest.json'), 'utf8')).template
+  .filter((e) => e.startsWith('.github/workflows/')).map((e) => e.slice('.github/workflows/'.length)));
+const FLOWS = fs.readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f) && (ES_PLANTILLA || PROPAGADOS.has(f)))
+  .map((f) => [f, fs.readFileSync(path.join(DIR, f), 'utf8').replace(/\r\n/g, '\n')]);
 
 /** Jobs de primer nivel bajo `jobs:` con su texto (hasta el siguiente job). */
 function jobs(text) {
@@ -40,7 +49,7 @@ test('ningún job de los runners propios corre con el código de un PR que viene
       assert.match(j.text, /head\.repo\.full_name == github\.repository|!\([^\n]*head\.repo\.full_name != github\.repository/, `${f} → ${j.name}: un PR de un fork no debe llegar a cenit-runners`);
     }
   }
-  assert.ok(vistos >= 3, `el detector solo vio ${vistos} jobs propios con pull_request: la comprobación no vale`);
+  assert.ok(vistos >= (ES_PLANTILLA ? 3 : 2), `el detector solo vio ${vistos} jobs propios con pull_request: la comprobación no vale`);
 });
 
 test('el gemelo de GitHub recoge los PR de fork que el propio rechaza, para que el check no desaparezca', () => {
