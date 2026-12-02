@@ -45,3 +45,9 @@ Feature: CI conservadora por alcance del PR
     When el PR está cubierto y sus pruebas afectadas no incluyen el motor
     Then el job de Motor termina correctamente sin repetir la suite del motor
     And main y rutas sensibles conservan la suite completa
+
+  Scenario: El proyecto nuevo hereda el aviso de diseño
+    Given un repositorio creado a partir de la plantilla
+    When termina su workflow de diseño en main
+    Then el observador remite el resultado al reportero compartido
+    And el proyecto conserva sus propias suscripciones al actualizar el arnés

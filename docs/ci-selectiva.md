@@ -53,5 +53,7 @@ evento, rama y repositorio de origen. Usa `run_number` y `run_attempt` y los res
 de issues con la etiqueta `harness-ci`, mediante un marcador estable por workflow. Un fallo crea o reabre la misma issue y
 actualiza su cuerpo. Una ejecución correcta la cierra. Los reintentos idénticos conservan la issue sin volver a escribirla.
 
+Los repositorios nuevos reciben `.github/workflows/incidencias-ci.yml`. Observa el diseño estático de main. Al añadir otra puerta independiente, añade su nombre exacto a `workflow_run.workflows` y comprueba su fallo y su recuperación. El manifiesto clasifica este observador como propio del proyecto para conservar sus suscripciones al actualizar el arnés. Harness CI ya notifica sus propios resultados.
+
 La incidencia enlaza el run para que el responsable pueda aplicar el arreglo o la reversión. El reportero conserva el fallo del
 check si GitHub rechaza sus operaciones. No hace cambios en el código del proyecto.

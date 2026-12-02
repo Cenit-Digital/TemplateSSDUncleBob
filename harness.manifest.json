@@ -91,7 +91,8 @@
     "features/",
     "src/",
     "tests/",
-    ".harness/plantilla.json"
+    ".harness/plantilla.json",
+    ".github/workflows/incidencias-ci.yml"
   ],
   "excluded": [
     ".agents/skills/bash-defensive-patterns/",
