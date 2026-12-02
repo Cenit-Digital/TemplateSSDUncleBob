@@ -43,8 +43,8 @@ jobs:
       - &init
         run: node .harness/harness.mjs init
       - &tests_plantilla
-        name: Tests del script de propagación, del manifiesto, del comprobador del PR y de la puerta de diseño
-        run: node --test .harness/test/upgrade.test.mjs .harness/test/pr-body.test.mjs .harness/test/impeccable-gate.test.mjs .harness/test/ci-scope.test.mjs .harness/test/ci-report.test.mjs
+        name: Tests del script de propagación, del manifiesto, del comprobador del PR, de la puerta de diseño, del riesgo y del doctor
+        run: node --test .harness/test/upgrade.test.mjs .harness/test/pr-body.test.mjs .harness/test/impeccable-gate.test.mjs .harness/test/ci-scope.test.mjs .harness/test/ci-report.test.mjs .harness/test/riesgo.test.mjs .harness/test/doctor.test.mjs
 
   engine-tests:
     name: Motor (tests)

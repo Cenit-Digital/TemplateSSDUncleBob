@@ -18,11 +18,14 @@ Plantilla de **desarrollo guiado por especificaciones (SSD)**, agnóstica al len
 | `features/<capacidad>.feature` | Spec viva de una capacidad (Given/When/Then); el PR que cambia la capacidad actualiza su `.feature` |
 | `docs/` | Detalle por tema: `tdd`, `gherkin`, `verification`, `conventions`, `architecture`, `mutation-testing`, `tooling` y `modelos` (qué modelo es cada nivel en cada herramienta) |
 | `CHECKPOINTS.md` | Criterios objetivos de «estado final correcto», para autoevaluarte |
-| `.claude/agents/` | Agentes de nivel (`worker_fast`, `worker_balanced`, `reviewer_frontier`) y especialistas opt-in de solo lectura |
-| `.github/agents/` · `.codex/agents/` · `.opencode/agents/` | Los tres agentes de nivel para Copilot, Codex y OpenCode, con el mismo cuerpo que los de `.claude/agents/`; el modelo de cada herramienta, en `docs/modelos.md` |
+| `.claude/agents/` | Agentes de nivel (`worker_fast`, `worker_balanced`, `reviewer_frontier`), `verificador_hallazgos` y especialistas opt-in de solo lectura |
+| `.github/agents/` · `.codex/agents/` · `.opencode/agents/` | Los agentes de nivel y `verificador_hallazgos` para Copilot, Codex y OpenCode, con el mismo cuerpo que los de `.claude/agents/`; el modelo de cada herramienta, en `docs/modelos.md` |
 | `.claude/skills/impeccable/` · `.agents/skills/impeccable/` | Skill de diseño Impeccable (toda UI); `.harness/impeccable-gate.mjs` y el workflow «Diseño (Impeccable)» pasan su detector por `ui.paths` (`docs/impeccable.md`) |
 | `.github/` | Plantillas de issue de tarea y de PR, y el check «Cuerpo del PR» (`node .harness/pr-body.mjs`) |
-| `harness.manifest.json` · `scripts/harness-upgrade.mjs` | Qué es de la plantilla y qué del proyecto; `--check` y `--diff` miran la deriva, `--apply` la reemplaza |
+| `harness.manifest.json` · `scripts/harness-upgrade.mjs` | Qué es de la plantilla y qué del proyecto; `--check`, `--diff` y `--plan` miran la deriva, `--apply --plan-id` aplica el plan revisado |
+| `.harness/plantilla.json` · `.harness/doctor.mjs` | Versión de la plantilla y perfil de este repo (lo escribe `--apply`); `bin/harness doctor` dice si el arnés está completo |
+| `.harness/riesgo.mjs` · `.github/workflows/riesgo.yml` · `docs/riesgo.md` | Nivel de riesgo de cada PR por las rutas que toca, y la etiqueta `riesgo:N` |
+| `.github/workflows/harness-drift.yml` | Cada semana compara el repo con la plantilla y mantiene una incidencia abierta mientras haya deriva |
 | `.harness/impacto-tareas.mjs` | Candidatos de «Impacto en tareas anteriores»: PR e issues previos que tocaron los mismos ficheros (sin LLM, con tope fijo) |
 | `docs/memoria-organizacional.md` · `docs/instrucciones-de-usuario.md` · `docs/autonomous.md` | Memoria de la organización, plantilla de instrucciones de usuario y bot de auto-mejora |
 
@@ -67,7 +70,7 @@ Una tarea está hecha cuando se cumple todo esto:
 ## Arnés SSD (gestionado por la plantilla)
 
 - Entorno y arnés: `bin/harness init` · tests: `bin/harness test` · mutación: `bin/harness mutate [target]`.
-- ¿Al día con la plantilla? `node scripts/harness-upgrade.mjs --check` (solo lectura); `--diff` enseña los cambios.
+- ¿Al día con la plantilla? `bin/harness doctor` (estado local; `--remote` compara con la plantilla publicada). Para actualizar: `node scripts/harness-upgrade.mjs --plan` (solo lectura, da un id) y `--apply --plan-id <id>`.
 - Qué es de la plantilla y qué del proyecto: `harness.manifest.json`.
 
 ### Política de trabajo
@@ -82,7 +85,16 @@ Una tarea está hecha cuando se cumple todo esto:
 
 **Delegación.** Por capacidad, no por proveedor: `frontier` (planificar, revisar, lo crítico), `balanced` (implementar), `fast` (tareas mecánicas y exploración). Salvo en trivial, el plan lleva una tabla «Delegación»: ejecutor, nivel, esfuerzo, motivo, «escalar si…» y verificación automática. Qué modelo es cada nivel en cada herramienta: `docs/modelos.md`.
 
-**Issues y PR.** Plantillas en `.github/`. Toda tarea tiene su issue (objetivo, nivel, criterios Given/When/Then, plan en casillas, tareas relacionadas, resultados); en trivial es mínimo: objetivo y plan de 1-2 líneas con el nivel y el motivo. El PR lo enlaza con `Closes #N`, lleva siempre cuatro bloques (qué, por qué, cómo se probó, pendiente), «Impacto en tareas anteriores» y la casilla de revisión local; el workflow «Plantilla del PR» comprueba esas secciones y la casilla (`node .harness/pr-body.mjs`).
+**Issues y PR.** Plantillas en `.github/`. Toda tarea tiene su issue (objetivo, nivel, criterios Given/When/Then, fuera de alcance, plan en casillas, cola de decisiones, tareas relacionadas, resultados); en trivial es mínimo: objetivo y plan de 1-2 líneas con el nivel y el motivo. El PR lo enlaza con `Closes #N`, lleva siempre cuatro bloques (qué, por qué, cómo se probó, pendiente), «Impacto en tareas anteriores» y la casilla de revisión local; el workflow «Plantilla del PR» comprueba esas secciones y la casilla (`node .harness/pr-body.mjs`).
+
+**Riesgo y aprobación.** El workflow «Riesgo del PR» pone a cada PR una etiqueta `riesgo:0`, `riesgo:1` o `riesgo:2` según las rutas que toca (`.harness/riesgo.mjs`, sin LLM; detalle en `docs/riesgo.md`). Es mecánico y no sustituye al nivel de la tarea: el máximo de los dos manda. Riesgo 2 (CI, arnés e instrucciones de los agentes, migraciones, autenticación, pagos, secretos, infraestructura) no se fusiona sin aprobación humana explícita, la etiqueta `aprobado-riesgo`, y un push nuevo la retira. En nivel crítico y en riesgo 2 la revisión va en dos pasos: uno o varios revisores (mejor de familias de modelo distintas) y después `verificador_hallazgos`, que solo confirma lo que reproduce, con un máximo de tres rondas.
+
+**Alcance, decisiones y evidencia.**
+- El issue dice qué queda **fuera de alcance**. Lo que no pide ningún criterio no se construye, tampoco «mejoras» de seguridad, UX o producto que nadie pidió.
+- **Cola de decisiones.** Una decisión de producto, negocio o arquitectura que el plan no cubre no la toma el agente: la anota en «Cola de decisiones» del issue, con opciones y una recomendación, sigue con lo que no depende de ella y la presenta al cerrar. Si bloquea una tarea, la aparca y sigue con las independientes.
+- **Verificación dentro de cada tarea, no solo al final:** construir, comprobar, medir el riesgo colateral (qué más usa lo que cambias; `node .harness/impacto-tareas.mjs --files <rutas>`), revisar y corregir.
+- **Evidencia observada.** Cada casilla del plan se marca con lo que se vio (comando y salida, test, captura), nunca con «debería funcionar».
+- **Decisiones registradas.** Si el proyecto tiene `docs/decisiones/`, se leen (su índice primero) antes de recorrer el código; una decisión nueva se registra ahí en el mismo PR.
 
 **Diseño (toda UI).** Toda interfaz (web, componentes, pantallas nativas) se diseña y se revisa con la skill Impeccable (`.claude/skills/impeccable/`, `.agents/skills/impeccable/`): `/impeccable init` deja `PRODUCT.md` y `DESIGN.md`; `shape` antes de construir; `critique` y `audit` al revisar; `polish` antes de entregar. Claude Design y la skill `frontend-design` están retirados: no se usan. La puerta `.harness/impeccable-gate.mjs` pasa el detector por el código (`ui.paths`, workflow «Diseño (Impeccable)») y por las páginas renderizadas (`ui.routes`, con `--rendered` en la CI del proyecto) y exige 0 hallazgos y 0 avisos; una excepción solo con su motivo escrito (la marca de un cliente). Detalle: `docs/impeccable.md`.
 
