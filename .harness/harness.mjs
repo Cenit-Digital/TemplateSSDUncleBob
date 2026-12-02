@@ -5,7 +5,7 @@
 // los comandos que TÚ declaras (test, mutación, lint...). Así el mismo motor sirve
 // para Python, Node/TS, Go o cualquier stack.
 //
-//   node .harness/harness.mjs <init|test|mutate [target]|verify|help>
+//   node .harness/harness.mjs <init|test|mutate [target]|verify|doctor [--json] [--remote]|help>
 //
 // Requisito único: Node.js >= 18 (solo stdlib). Los comandos admiten los tokens {{py}}
 // (python3 o python, el que haya), {{target}} (el módulo a mutar) y {{threshold}} /
@@ -376,6 +376,7 @@ function help() {
   ${bold('test')}     Ejecuta config.commands.test.
   ${bold('mutate')}   Ejecuta la prueba de mutación (config.commands.mutate [target]).
   ${bold('verify')}   init + mutación completa (verificación de entrega).
+  ${bold('doctor')}   Estado del arnés: versión, perfil, piezas, riesgo (--json, --remote).
   ${bold('help')}     Esta ayuda.
 
   Configuración: ${CONFIG_NAME} (declara paths, commands, mutation, rules).
@@ -383,7 +384,13 @@ function help() {
 }
 
 const cmd = (process.argv[2] || 'help').toLowerCase();
-const COMMANDS = { init: cmdInit, test: cmdTest, mutate: cmdMutate, verify: cmdVerify, help };
+/** doctor no necesita harness.config.json (los repos de perfil mínimo no lo tienen): lo hace .harness/doctor.mjs. */
+function cmdDoctor() {
+  const r = spawnSync(process.execPath, [path.join(path.dirname(__filename), 'doctor.mjs'), ...process.argv.slice(3)], { stdio: 'inherit' });
+  process.exit(r.status ?? 2);
+}
+
+const COMMANDS = { init: cmdInit, test: cmdTest, mutate: cmdMutate, verify: cmdVerify, doctor: cmdDoctor, help };
 try {
   if (!Object.hasOwn(COMMANDS, cmd)) {
     fail(`Comando desconocido: ${cmd}`);

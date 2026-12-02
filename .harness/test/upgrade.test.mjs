@@ -518,10 +518,10 @@ test('lo que se propaga a los derivados no cita el ADR ni sus números de decisi
 });
 
 const TIER_AGENTS = {
-  worker_fast: 'haiku', worker_balanced: 'sonnet', reviewer_frontier: 'opus',
+  worker_fast: 'haiku', worker_balanced: 'sonnet', reviewer_frontier: 'opus', verificador_hallazgos: 'opus',
   security_reviewer: 'opus', a11y_seo_auditor: 'sonnet', mentor: 'sonnet',
 };
-const READ_ONLY = ['reviewer_frontier', 'security_reviewer', 'a11y_seo_auditor', 'mentor'];
+const READ_ONLY = ['reviewer_frontier', 'verificador_hallazgos', 'security_reviewer', 'a11y_seo_auditor', 'mentor'];
 const agentFile = (name) => fs.readFileSync(path.join(REPO, '.claude', 'agents', `${name}.md`), 'utf8').replace(/\r\n/g, '\n');
 
 test('los agentes de nivel y los especialistas fijan su modelo y su front matter es válido', () => {
@@ -851,7 +851,8 @@ test('CLAUDE.md es mínimo: no repite el arranque de AGENTS.md, solo nombra ruta
 
 // Capa 2: los agentes de nivel en Copilot, Codex y OpenCode. El cuerpo y la descripción son los de .claude/agents/ (una sola
 // fuente de texto, copiada); lo propio de cada herramienta es la cabecera, y su modelo, el de docs/modelos.md.
-const ADAPT_LEVELS = { worker_fast: 'fast', worker_balanced: 'balanced', reviewer_frontier: 'frontier' };
+const ADAPT_LEVELS = { worker_fast: 'fast', worker_balanced: 'balanced', reviewer_frontier: 'frontier', verificador_hallazgos: 'frontier' };
+const ADAPT_READ_ONLY = ['reviewer_frontier', 'verificador_hallazgos'];
 const ADAPT_PATH = {
   Copilot: (n) => `.github/agents/${n}.agent.md`,
   Codex: (n) => `.codex/agents/${n}.toml`,
@@ -966,17 +967,17 @@ test('cada adaptador usa exactamente las claves previstas de su herramienta (ni 
   for (const name of Object.keys(ADAPT_LEVELS)) {
     assert.deepEqual(sorted(adaptFront(adaptText(ADAPT_PATH.Copilot(name)), name).keys), ['description', 'model', 'name', 'tools'], `Copilot ${name}`);
     assert.deepEqual(sorted(adaptToml(adaptText(ADAPT_PATH.Codex(name)), name).keys), ['description', 'model', 'name'], `Codex ${name}`);
-    assert.deepEqual(sorted(adaptFront(adaptText(ADAPT_PATH.OpenCode(name)), name).keys), name === 'reviewer_frontier' ? ['description', 'mode', 'permission'] : ['description', 'mode'], `OpenCode ${name}`);
+    assert.deepEqual(sorted(adaptFront(adaptText(ADAPT_PATH.OpenCode(name)), name).keys), ADAPT_READ_ONLY.includes(name) ? ['description', 'mode', 'permission'] : ['description', 'mode'], `OpenCode ${name}`);
   }
 });
 
-test('reviewer_frontier no puede editar donde la herramienta lo permite, y los trabajadores sí', () => {
+test('reviewer_frontier y verificador_hallazgos no pueden editar donde la herramienta lo permite, y los trabajadores sí', () => {
   const tools = (name) => adaptList(adaptFront(adaptText(ADAPT_PATH.Copilot(name)), name).keys.tools, `Copilot ${name}.tools`);
-  assert.deepEqual(tools('reviewer_frontier'), ['read', 'search', 'execute']);
+  for (const name of ADAPT_READ_ONLY) assert.deepEqual(tools(name), ['read', 'search', 'execute']);
   for (const name of ['worker_fast', 'worker_balanced']) assert.deepEqual(tools(name), ['read', 'edit', 'search', 'execute']);
   // OpenCode: el bloque sangrado bajo `permission:` es exactamente `edit: deny` en el revisor y no existe en los trabajadores
   const indented = (name) => adaptFront(adaptText(ADAPT_PATH.OpenCode(name)), name).raw.split('\n').filter((l) => /^\s/.test(l));
-  assert.deepEqual(indented('reviewer_frontier'), ['  edit: deny']);
+  for (const name of ADAPT_READ_ONLY) assert.deepEqual(indented(name), ['  edit: deny']);
   for (const name of ['worker_fast', 'worker_balanced']) assert.deepEqual(indented(name), []);
 });
 
@@ -1314,3 +1315,121 @@ test('Impeccable: ningún hook de la skill en los ajustes que se propagan ni en 
   }
 });
 
+
+// --- v0.8: versión registrada en el derivado, perfiles y plan con id (alta en dos pasos, sin escribir en el primero) ---
+const VER = '{"version":"v1.0.0","perfil":"completo"}\n';
+const tplV = (patch = {}, files = {}) => repo({ 'ver.json': VER, ...files }, { manifest: { ...MANIFEST, versionFile: 'ver.json', project: ['proj.txt', 'ver.json'], ...patch }, tags: ['v1.0.0'] });
+const verDe = (p) => JSON.parse(rd(p, 'ver.json'));
+
+test('versionFile: un derivado sin él tiene deriva y --apply lo escribe con la versión de la plantilla y el perfil', () => {
+  const t = tplV();
+  const p = proj({});
+  const r = run(t, p);
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /ver\.json: falta → v1\.0\.0 \(perfil «completo»\)/);
+  assert.equal(exec(t, p, APPLY).code, 0);
+  assert.deepEqual(verDe(p), { version: 'v1.0.0', perfil: 'completo' });
+  git(p, 'commit', '-q', '-m', 'aplicado');
+  const otra = run(t, p);
+  assert.equal(otra.code, 0, otra.out);
+  assert.match(otra.out, /ver\.json: v1\.0\.0, perfil «completo»/);
+});
+
+test('versionFile: una versión vieja es deriva; uno que no es JSON aborta con 2', () => {
+  const t = tplV();
+  assert.match(run(t, proj({ 'ver.json': '{"version":"v0.9.0","perfil":"completo"}\n' })).out, /v0\.9\.0 \(perfil «completo»\) → v1\.0\.0/);
+  const roto = run(t, proj({ 'ver.json': '{no' }));
+  assert.equal(roto.code, 2, roto.out);
+  assert.match(roto.out, /ver\.json no es JSON válido/);
+});
+
+test('manifiesto: versionFile debe estar en project y los perfiles solo pueden listar entradas que se propagan', () => {
+  for (const [patch, re] of [
+    [{ project: ['proj.txt'] }, /"versionFile"/],
+    [{ perfiles: { minimo: ['proj.txt'] } }, /no es una entrada de template, optional ni mixedBlock/],
+    [{ perfiles: { completo: ['a.txt'] } }, /perfil «completo» no válido/],
+    [{ perfiles: [] }, /"perfiles" debe ser un objeto/],
+  ]) {
+    const r = run(tplV(patch), proj({}));
+    assert.equal(r.code, 2, r.out);
+    assert.match(r.out, re);
+  }
+});
+
+test('perfil mínimo: solo compara lo que el perfil propaga, no mira los JSON mixtos y lo recuerda en el versionFile', () => {
+  const t = tplV({ perfiles: { minimo: ['a.txt', 'AGENTS.md'] } });
+  const p = proj({ 'dir/b.txt': null, 'run.sh': null, 'cfg.json': null, 'a.txt': 'viejo\n' });
+  const r = run(t, p, '--perfil', 'minimo');
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /perfil «minimo»/);
+  assert.match(r.out, /difiere: a\.txt/);
+  assert.doesNotMatch(r.out, /dir\/b\.txt|run\.sh|cfg\.json/);
+  assert.equal(exec(t, p, ['--apply', '--yes', '--perfil', 'minimo']).code, 0);
+  assert.equal(verDe(p).perfil, 'minimo');
+  assert.equal(fs.existsSync(path.join(p, 'run.sh')), false, 'el perfil mínimo no trae lo que no lista');
+  git(p, 'commit', '-q', '-m', 'aplicado');
+  const despues = run(t, p);
+  assert.equal(despues.code, 0, `sin --perfil, el perfil sale del versionFile: ${despues.out}`);
+});
+
+test('perfil inexistente: aborta con 2 y enumera los que hay', () => {
+  const r = run(tplV({ perfiles: { minimo: ['a.txt'] } }), proj({}), '--perfil', 'raro');
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /El perfil «raro» no existe .*completo, minimo/);
+});
+
+test('--plan: no escribe nada, agrupa lo que se añade y lo que se actualiza y da un id estable', () => {
+  const t = tplV();
+  const p = proj({ 'a.txt': 'otro\n', 'dir/b.txt': null });
+  const antes = rd(p, 'a.txt');
+  const r1 = exec(t, p, ['--plan']);
+  const r2 = exec(t, p, ['--plan']);
+  assert.equal(r1.code, 1, r1.out);
+  const id = /Plan ([0-9a-f]{12}) · plantilla v1\.0\.0 · perfil «completo» · 3 cambio\(s\)/.exec(r1.out)?.[1];
+  assert.ok(id, r1.out);
+  assert.match(r2.out, new RegExp(`Plan ${id} `), 'el mismo estado da el mismo id');
+  assert.match(r1.out, /Se añaden \(2\):\n {2}- dir\/b\.txt\n {2}- ver\.json/);
+  assert.match(r1.out, /Se actualizan \(1\):\n {2}- a\.txt/);
+  assert.match(r1.out, new RegExp(`--apply --plan-id ${id} --ref v1\\.0\\.0 --repo \\S+`), 'una plantilla que no es la de siempre va en el comando');
+  assert.doesNotMatch(r1.out, /diff --git/);
+  assert.equal(rd(p, 'a.txt'), antes);
+});
+
+test('--apply --plan-id: aplica sin preguntar si el plan es el mismo y se niega (2, sin escribir) si cambió', () => {
+  const t = tplV();
+  const p = proj({ 'a.txt': 'otro\n' });
+  const id = /Plan ([0-9a-f]{12})/.exec(exec(t, p, ['--plan']).out)[1];
+  fs.writeFileSync(path.join(p, 'dir', 'b.txt'), 'tocado\n');
+  git(p, 'commit', '-qam', 'cambio tras el plan');
+  const r = exec(t, p, ['--apply', '--plan-id', id]);
+  assert.equal(r.code, 2, r.out);
+  assert.match(r.out, /El plan cambió desde que lo aprobaste/);
+  assert.equal(rd(p, 'a.txt'), 'otro\n');
+  const nuevo = /Plan ([0-9a-f]{12})/.exec(exec(t, p, ['--plan']).out)[1];
+  const ok2 = exec(t, p, ['--apply', '--plan-id', nuevo]);
+  assert.equal(ok2.code, 0, ok2.out);
+  assert.equal(rd(p, 'a.txt'), 'uno\n');
+});
+
+test('argumentos de v0.8: --plan-id y --yes juntos, --plan-id fuera de --apply y un perfil con nombre raro son errores de uso', () => {
+  for (const args of [['--apply', '--yes', '--plan-id', 'x'], ['--check', '--plan-id', 'x'], ['--check', '--perfil', 'Mal Nombre']]) {
+    const r = exec(BASE, proj({}), args);
+    assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
+  }
+});
+
+test('--plan: el comando que sugiere repite el perfil y los --replace-json, y aplicarlo tal cual funciona', () => {
+  const t = tplV({ perfiles: { minimo: ['a.txt'] } });
+  const p = proj({ 'ver.json': '{"version":"v1.0.0","perfil":"minimo"}\n', 'cfg.json': '{"k":2}\n' });
+  git(p, 'commit', '-qam', 'minimo');
+  const plan = exec(t, p, ['--plan', '--perfil', 'completo', '--replace-json', 'cfg.json']);
+  const cmd = /node scripts\/harness-upgrade\.mjs (--apply --plan-id \S+ .*)$/m.exec(plan.out)?.[1];
+  assert.ok(cmd, plan.out);
+  assert.match(cmd, /--perfil completo/);
+  assert.match(cmd, /--replace-json cfg\.json/);
+  const args = cmd.split(' ').filter((a, i, all) => !(a === '--repo' || all[i - 1] === '--repo'));
+  const r = exec(t, p, args);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(rd(p, 'cfg.json'), '{"k":1}\n');
+  assert.equal(verDe(p).perfil, 'completo');
+});
