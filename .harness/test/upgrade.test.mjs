@@ -15,6 +15,15 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+/**
+ * ¿Corre en la propia plantilla? Los derivados que conservan copias de estos tests los ejecutan sobre SUS ficheros; los que
+ * comprueban ficheros del proyecto (su harness-ci.yml, su incidencias-ci.yml) solo tienen sentido aquí. En Actions lo dice
+ * GITHUB_REPOSITORY; en local, el remoto origin.
+ */
+const esLaPlantilla = (repo) => /(^|[/:])Cenit-Digital\/TemplateSSDUncleBob(\.git)?$/.test(repo);
+const ES_PLANTILLA = esLaPlantilla(process.env.GITHUB_REPOSITORY
+  ?? spawnSync('git', ['config', '--get', 'remote.origin.url'], { cwd: REPO, encoding: 'utf8' }).stdout.trim());
+const SOLO_PLANTILLA = !ES_PLANTILLA && 'comprueba un fichero que en un derivado es del proyecto';
 const SCRIPT = path.join(REPO, 'scripts', 'harness-upgrade.mjs');
 const dirs = [];
 after(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
@@ -434,7 +443,11 @@ test('el manifiesto real clasifica cada fichero rastreado en exactamente una cat
     const hit = cats.filter((c) => (m[c] ?? []).some((e) => covers(e, f)));
     assert.equal(hit.length, 1, `${f}: en ${hit.length} categorías (${hit})`);
   }
-  for (const e of cats.flatMap((c) => (m[c] ?? []))) assert.ok(Object.keys(files).some((f) => covers(e, f)), `entrada sin ficheros: ${e}`);
+  for (const c of cats) {
+    // En un derivado, un especialista `optional` que se borró no tiene ficheros, y es lo previsto (docs/tooling.md).
+    if (c === 'optional' && !ES_PLANTILLA) continue;
+    for (const e of m[c] ?? []) assert.ok(Object.keys(files).some((f) => covers(e, f)), `entrada sin ficheros: ${e}`);
+  }
   for (const x of m.executable) {
     assert.ok(m.template.some((e) => covers(e, x)), `${x} no está en template`); // puede caer en un directorio de plantilla
     assert.equal(files[x], '100755', `${x} perdió el bit ejecutable`);
@@ -442,7 +455,7 @@ test('el manifiesto real clasifica cada fichero rastreado en exactamente una cat
   assert.ok(files[m.blockSource], `blockSource ${m.blockSource} no es un fichero rastreado`);
 });
 
-test('el observador heredado sigue al productor de diseño en main con el intento del evento', () => {
+test('el observador heredado sigue al productor de diseño en main con el intento del evento', { skip: SOLO_PLANTILLA }, () => {
   const producer = readRepo('.github/workflows/impeccable.yml').match(/^name: (.+)$/m)[1];
   const observer = readRepo('.github/workflows/incidencias-ci.yml');
   assert.match(observer, /^  workflow_run:/m);
@@ -457,7 +470,7 @@ test('el observador heredado sigue al productor de diseño en main con el intent
   assert.doesNotMatch(observer, /--attempt|GITHUB_RUN_ATTEMPT/);
 });
 
-test('los documentos y el observador de CI propios del derivado se conservan al aplicar una actualización', () => {
+test('los documentos y el observador de CI propios del derivado se conservan al aplicar una actualización', { skip: SOLO_PLANTILLA }, () => {
   const m = JSON.parse(fs.readFileSync(path.join(REPO, 'harness.manifest.json'), 'utf8'));
   const mine = { 'docs/architecture.md': '# Arquitectura de mi proyecto\n', 'docs/conventions.md': '# Convenciones de mi proyecto\n',
     '.github/workflows/incidencias-ci.yml': 'name: Avisos de mi proyecto\n' };
@@ -779,7 +792,8 @@ test('el detector de setup-node distingue los pasos con el caché automático de
 });
 
 test('los workflows distribuidos fijan setup-node a una revisión sin el DEP0040 de v5', () => {
-  for (const workflow of ['harness-ci', 'impeccable', 'pr-body']) {
+  // harness-ci.yml es del proyecto en un derivado: solo se exige aquí.
+  for (const workflow of [...(ES_PLANTILLA ? ['harness-ci'] : []), 'impeccable', 'pr-body']) {
     const source = fs.readFileSync(path.join(REPO, '.github/workflows', workflow + '.yml'), 'utf8');
     const steps = setupNodeSteps(source);
     assert.ok(steps.length > 0, workflow);
@@ -1463,42 +1477,50 @@ test('--plan: el comando que sugiere repite el perfil y los --replace-json, y ap
   assert.equal(verDe(p).perfil, 'completo');
 });
 
-// --- v0.8.1: el manifiesto conserva las entradas `project` propias del derivado ---
-const tplM = () => tplV({ template: [...MANIFEST.template, 'harness.manifest.json'] });
+// --- v0.8.1/v0.8.2: el manifiesto del derivado se adapta a sus ficheros ---
+const tplM = () => tplV({ template: [...MANIFEST.template, 'harness.manifest.json'], project: ['proj.txt', 'ver.json', 'solo-plantilla/'], excluded: ['blk.md', 'tpl-solo.txt'] }, { 'solo-plantilla/x.txt': 'x\n', 'tpl-solo.txt': 't\n' });
 const manifiestoDe = (p) => JSON.parse(rd(p, 'harness.manifest.json'));
 
-test('manifiesto: las entradas project que añadió el derivado se conservan al aplicar, y luego no hay deriva', () => {
+test('manifiesto: conserva las entradas project y excluded propias del derivado y quita las de la plantilla que allí no existen', () => {
   const t = tplM();
   const tm = JSON.parse(rd(t, 'harness.manifest.json'));
-  const p = proj({ 'harness.manifest.json': JSON.stringify({ ...tm, project: [...tm.project, 'mio/', 'scripts/propio.py'], description: 'vieja' }) });
+  const p = proj({ 'mio/a.txt': 'a\n', 'scripts/propio.py': 'p\n', 'viejo.txt': 'v\n', 'harness.manifest.json': JSON.stringify({ ...tm, project: [...tm.project, 'mio/', 'scripts/propio.py'], excluded: [...tm.excluded, 'viejo.txt'], description: 'vieja' }) });
   const r = exec(t, p, APPLY);
   assert.equal(r.code, 0, r.out);
   const m = manifiestoDe(p);
-  assert.deepEqual(m.project, [...tm.project, 'mio/', 'scripts/propio.py']);
+  assert.deepEqual(m.project, ['proj.txt', 'ver.json', 'mio/', 'scripts/propio.py'], 'sin solo-plantilla/, que el derivado no tiene');
+  assert.deepEqual(m.excluded, ['blk.md', 'viejo.txt'], 'tpl-solo.txt no existe en el derivado; blk.md sí');
   assert.equal(m.description, tm.description, 'lo demás es de la plantilla');
   git(p, 'commit', '-qm', 'aplicado'); // solo el índice: --apply ya añadió lo aplicado
   const otra = run(t, p);
-  assert.equal(otra.code, 0, otra.out);
+  assert.equal(otra.code, 0, `idempotente: ${otra.out}`);
 });
 
-test('manifiesto: una entrada project del derivado que la plantilla clasifica de otra forma se descarta con aviso', () => {
+test('manifiesto: una entrada propia que la plantilla clasifica de otra forma, insegura o sin ficheros se descarta con aviso', () => {
   const t = tplM();
   const tm = JSON.parse(rd(t, 'harness.manifest.json'));
-  const p = proj({ 'harness.manifest.json': JSON.stringify({ ...tm, project: [...tm.project, 'dir/b.txt', '../fuera', 'mio.txt'] }) });
+  const p = proj({ 'mio.txt': 'm\n', 'harness.manifest.json': JSON.stringify({ ...tm, project: [...tm.project, 'dir/b.txt', '../fuera', 'fantasma.txt', 'mio.txt'] }) });
   const r = exec(t, p, APPLY);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /la plantilla clasifica de otra forma \(se descartan\): dir\/b\.txt, \.\.\/fuera/);
-  assert.deepEqual(manifiestoDe(p).project, [...tm.project, 'mio.txt']);
+  assert.match(r.out, /clasifica de otra forma o que no tienen ficheros \(se descartan\): dir\/b\.txt, \.\.\/fuera, fantasma\.txt/);
+  assert.deepEqual(manifiestoDe(p).project, ['proj.txt', 'ver.json', 'mio.txt']);
 });
 
-test('manifiesto: sin entradas propias se escribe el de la plantilla byte a byte, y uno roto se sustituye con aviso', () => {
+test('manifiesto: si el derivado tiene todo lo de la plantilla y nada propio, queda el de la plantilla byte a byte; uno roto se sustituye con aviso', () => {
   const t = tplM();
-  const p = proj({ 'harness.manifest.json': '{"version":1,"project":["proj.txt"]}' });
+  const tm = JSON.parse(rd(t, 'harness.manifest.json'));
+  const igual = { 'solo-plantilla/x.txt': 'x\n', 'tpl-solo.txt': 't\n', 'blk.md': 'b\n', 'ver.json': VER };
+  const p = proj({ ...igual, 'harness.manifest.json': JSON.stringify({ ...tm, description: 'otra' }) });
   assert.equal(exec(t, p, APPLY).code, 0);
   assert.equal(rd(p, 'harness.manifest.json'), rd(t, 'harness.manifest.json'));
-  const q = proj({ 'harness.manifest.json': '{roto' });
+  const q = proj({ ...igual, 'harness.manifest.json': '{roto' });
   const r = exec(t, q, APPLY);
   assert.equal(r.code, 0, r.out);
   assert.match(r.out, /no es JSON válido: se sustituye/);
   assert.equal(rd(q, 'harness.manifest.json'), rd(t, 'harness.manifest.json'));
+});
+
+test('esLaPlantilla reconoce la plantilla por GITHUB_REPOSITORY o por su remoto, y nada más', () => {
+  for (const r of ['Cenit-Digital/TemplateSSDUncleBob', 'https://github.com/Cenit-Digital/TemplateSSDUncleBob.git', 'git@github-global:Cenit-Digital/TemplateSSDUncleBob.git']) assert.equal(esLaPlantilla(r), true, r);
+  for (const r of ['Cenit-Digital/ActasReuniones', 'Otra/TemplateSSDUncleBob', 'Cenit-Digital/TemplateSSDUncleBobX', '']) assert.equal(esLaPlantilla(r), false, r);
 });
