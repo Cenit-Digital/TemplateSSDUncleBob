@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { globARegex, clasificar, reglas, render, parseArgs, etiquetar, ficherosDelPr, main, TOPE_MOTIVOS, ETIQUETA_APROBADO } from '../riesgo.mjs';
+import { globARegex, clasificar, reglas, render, parseArgs, etiquetar, ficherosDelPr, main, TOPE_MOTIVOS } from '../riesgo.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'riesgo.mjs');
 const dirs = [];
@@ -29,7 +29,14 @@ test('globARegex: ** cruza directorios (también ninguno), * y ? no cruzan /, {a
 });
 
 test('nivel 0: solo documentación', () => {
-  assert.equal(nivel('README.md', 'docs/guia/uso.md', 'docs/img/esquema.png', '.github/pull_request_template.md', 'LICENSE'), 0);
+  assert.equal(nivel('README.md', 'docs/guia/uso.md', 'docs/img/esquema.png', '.github/pull_request_template.md', 'LICENSE', 'NOTAS.txt'), 0);
+});
+
+test('lo que no es documentación dentro de docs/ o de las plantillas de issue no es nivel 0', () => {
+  for (const f of ['docs/conf.py', 'docs/package.json', 'docs/.vitepress/config.ts', 'docs/index.html', '.github/ISSUE_TEMPLATE/config.yml']) {
+    assert.equal(nivel(f), 1, f);
+  }
+  assert.equal(nivel('.github/ISSUE_TEMPLATE/tarea.md'), 0);
 });
 
 test('nivel 1: código corriente, y un solo fichero de código sube un cambio de documentación', () => {
@@ -43,6 +50,18 @@ test('nivel 1: código corriente, y un solo fichero de código sube un cambio de
 const ALTOS = [
   ['.github/workflows/ci.yml', /CI/],
   ['.github/CODEOWNERS', /CI/],
+  ['CODEOWNERS', /CI/],
+  ['docs/CODEOWNERS', /CI/],
+  ['.github/dependabot.yaml', /CI/],
+  ['packages/api/AGENTS.md', /agentes/],
+  ['sub/CLAUDE.md', /agentes/],
+  ['.github/copilot-instructions.md', /agentes/],
+  ['.github/instructions/api.instructions.md', /agentes/],
+  ['.cursor/rules/base.mdc', /agentes/],
+  ['.cursorrules', /agentes/],
+  ['db/Migrations/001.SQL', /migraciones/],
+  ['Kubernetes/apps/x.yaml', /infraestructura/],
+  ['srv/dockerfile', /infraestructura/],
   ['renovate.json', /CI/],
   ['AGENTS.md', /agentes/],
   ['CLAUDE.md', /agentes/],
@@ -134,17 +153,17 @@ test('ficherosDelPr: pagina de 100 en 100 e incluye el nombre anterior de un ren
   assert.equal(clasificar(f).nivel, 2, 'mover un workflow fuera de su sitio no lo saca del nivel 2');
 });
 
-test('etiquetar: deja una sola riesgo:N y con código nuevo retira la aprobación humana', async () => {
-  const a = apiFalsa({ 'GET /repos/o/r/issues/5/labels': [{ name: 'riesgo:1' }, { name: ETIQUETA_APROBADO }, { name: 'otra' }] });
-  const hechas = await etiquetar('o/r', 5, clasificar(['kubernetes/a.yaml']), 'synchronize', a);
-  assert.deepEqual(hechas, ['-riesgo:1', `-${ETIQUETA_APROBADO}`, '+riesgo:2']);
+test('etiquetar: deja una sola riesgo:N y no toca las etiquetas ajenas', async () => {
+  const a = apiFalsa({ 'GET /repos/o/r/issues/5/labels': [{ name: 'riesgo:1' }, { name: 'otra' }] });
+  const hechas = await etiquetar('o/r', 5, clasificar(['kubernetes/a.yaml']), a);
+  assert.deepEqual(hechas, ['-riesgo:1', '+riesgo:2']);
   assert.ok(a.llamadas.includes('POST /repos/o/r/issues/5/labels {"labels":["riesgo:2"]}'));
   assert.ok(!a.llamadas.some((l) => l.includes('/labels/otra')), 'no toca etiquetas ajenas');
 });
 
-test('etiquetar: sin código nuevo la aprobación se queda, y si ya está bien no escribe nada', async () => {
-  const a = apiFalsa({ 'GET /repos/o/r/issues/5/labels': [{ name: 'riesgo:2' }, { name: ETIQUETA_APROBADO }] });
-  assert.deepEqual(await etiquetar('o/r', 5, clasificar(['kubernetes/a.yaml']), 'labeled', a), []);
+test('etiquetar: si ya está bien no escribe nada', async () => {
+  const a = apiFalsa({ 'GET /repos/o/r/issues/5/labels': [{ name: 'riesgo:2' }, { name: 'aprobado-riesgo' }] });
+  assert.deepEqual(await etiquetar('o/r', 5, clasificar(['kubernetes/a.yaml']), a), []);
   assert.equal(a.llamadas.filter((l) => !l.startsWith('GET')).length, 0);
 });
 

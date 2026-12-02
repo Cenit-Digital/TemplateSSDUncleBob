@@ -2,7 +2,7 @@
 // riesgo.mjs — Nivel de riesgo de un cambio (0, 1 o 2) a partir de las rutas que toca. Determinista: sin LLM.
 //
 //   node .harness/riesgo.mjs [--json] (--files <ruta>... | --stdin | --base <ref>)
-//   node .harness/riesgo.mjs --pr <n> --repo <dueño/repo> [--etiquetar] [--evento <acción>] [--json]
+//   node .harness/riesgo.mjs --pr <n> --repo <dueño/repo> [--etiquetar] [--json]
 //
 // Niveles (el del cambio es el MÁXIMO de sus ficheros):
 //   0  solo documentación (Markdown, docs/, plantillas de issue y PR, licencia).
@@ -14,9 +14,10 @@
 // El proyecto añade reglas en harness.config.json → "riesgo": {"alto": [globs], "bajo": [globs]}; no puede quitar las
 // de nivel 2 de la plantilla. Globs: `**` (cualquier número de directorios), `*`, `?` y `{a,b}`.
 //
+// Las rutas se comparan sin distinguir mayúsculas (`Kubernetes/`, `Dockerfile`, `.SQL`): en nivel 2 no se pierde nada.
 // Con --pr lee los ficheros del PR por la API de GitHub (GITHUB_TOKEN o GH_TOKEN), incluido el nombre anterior de un
-// renombrado. Con --etiquetar deja una sola etiqueta `riesgo:N` y, si --evento es `synchronize` (código nuevo), quita
-// `aprobado-riesgo`: una aprobación humana vale para el código que se aprobó, no para lo que llegue después.
+// renombrado. Con --etiquetar deja una sola etiqueta `riesgo:N`. Cómo se aprueba un riesgo 2 no lo decide este script
+// sino quien fusiona (docs/riesgo.md).
 // Salida: 0 clasificado · 2 error de uso, de configuración o de la API.
 
 import fs from 'node:fs';
@@ -24,7 +25,6 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-export const ETIQUETA_APROBADO = 'aprobado-riesgo';
 export const etiqueta = (nivel) => `riesgo:${nivel}`;
 export const TOPE_MOTIVOS = 20;
 
@@ -49,7 +49,7 @@ export function globARegex(glob) {
     else re += c.replace(/[.+^$()|[\]\\]/g, '\\$&');
   }
   if (llaves !== 0) throw new Error(`glob con llaves sin cerrar: ${glob}`);
-  return new RegExp(`^${re}$`);
+  return new RegExp(`^${re}$`, 'i');
 }
 
 // Nombres (de fichero o de directorio) que delatan autenticación, permisos o pagos. Por segmento y por palabra: «author» no cuenta.
@@ -59,8 +59,8 @@ const porPalabra = (palabras) => new RegExp(`(?:^|/)(?:[^/]*[._-])?(?:${palabras
 
 /** Reglas de la plantilla, de más a menos grave. `glob` o `regex`, y el motivo que se enseña. */
 export const REGLAS_ALTO = [
-  { motivo: 'CI y automatización del repositorio', globs: ['.github/workflows/**', '.github/actions/**', '.github/CODEOWNERS', '.github/dependabot.yml', 'renovate.json', 'renovate.json5', '.renovaterc', '.renovaterc.json', '.gitlab-ci.yml'] },
-  { motivo: 'arnés e instrucciones de los agentes', globs: ['.harness/**', 'harness.config.json', 'harness.manifest.json', 'harness.schema.json', 'scripts/harness-upgrade.mjs', 'bin/harness', 'bin/harness.ps1', 'init.sh', 'init.ps1', 'AGENTS.md', 'CLAUDE.md', 'GEMINI.md', '.claude/**', '.codex/**', '.opencode/**', '.agents/**', '.github/agents/**', '.mcp.json'] },
+  { motivo: 'CI y automatización del repositorio', globs: ['.github/workflows/**', '.github/actions/**', '.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS', '.github/dependabot.{yml,yaml}', 'renovate.json', 'renovate.json5', '.renovaterc', '.renovaterc.json', '.github/renovate.json', '.github/renovate.json5', '.gitlab-ci.yml'] },
+  { motivo: 'arnés e instrucciones de los agentes', globs: ['.harness/**', 'harness.config.json', 'harness.manifest.json', 'harness.schema.json', 'scripts/harness-upgrade.mjs', 'bin/harness', 'bin/harness.ps1', 'init.sh', 'init.ps1', '**/AGENTS.md', '**/AGENTS.override.md', '**/CLAUDE.md', '**/CLAUDE.local.md', '**/GEMINI.md', '.claude/**', '.codex/**', '.opencode/**', '.agents/**', '.github/agents/**', '.github/copilot-instructions.md', '.github/instructions/**', '.github/prompts/**', '.cursor/**', '.cursorrules', '.windsurfrules', '.mcp.json'] },
   { motivo: 'migraciones y esquema de datos', globs: ['**/migrations/**', '**/migraciones/**', '**/*.sql', '**/schema.prisma', '**/prisma/**', '**/drizzle/**', '**/alembic/**', '**/flyway/**', '**/liquibase/**'] },
   { motivo: 'autenticación, sesiones y permisos', regex: porPalabra(PALABRAS_AUTH) },
   { motivo: 'pagos y facturación', regex: porPalabra(PALABRAS_PAGO) },
@@ -68,7 +68,7 @@ export const REGLAS_ALTO = [
   { motivo: 'infraestructura y despliegue', globs: ['kubernetes/**', 'k8s/**', 'ansible/**', 'terraform/**', 'helm/**', 'charts/**', 'flux/**', 'clusters/**', 'deploy/**', 'despliegue/**', '**/*.tf', '**/Dockerfile', '**/Dockerfile.*', '**/*.Dockerfile', '**/Containerfile', '**/docker-compose*.{yml,yaml}', '**/compose*.{yml,yaml}', '**/kustomization.{yml,yaml}', '**/fly.toml', '**/vercel.json', '**/netlify.toml', '**/wrangler.toml'] },
 ];
 export const REGLAS_BAJO = [
-  { motivo: 'documentación', globs: ['**/*.md', '**/*.mdx', '**/*.markdown', '**/*.rst', '**/*.adoc', 'docs/**', 'LICENSE', 'LICENSE.*', 'NOTICE', '.github/ISSUE_TEMPLATE/**', '.github/pull_request_template.md'] },
+  { motivo: 'documentación', globs: ['**/*.md', '**/*.mdx', '**/*.markdown', '**/*.rst', '**/*.adoc', '**/*.txt', 'docs/**/*.{png,jpg,jpeg,gif,svg,webp}', 'LICENSE', 'LICENSE.*', 'NOTICE', '.github/pull_request_template.md'] },
 ];
 
 /** Compila una lista de reglas (las `globs` a RegExp). */
@@ -155,8 +155,8 @@ export async function ficherosDelPr(repo, pr, opts) {
   return out;
 }
 
-/** Deja en el PR una sola etiqueta riesgo:N; con código nuevo (synchronize) retira la aprobación humana. */
-export async function etiquetar(repo, pr, r, evento, opts) {
+/** Deja en el PR una sola etiqueta riesgo:N (quita las de otros niveles; no toca las demás). */
+export async function etiquetar(repo, pr, r, opts) {
   const actuales = (await api('GET', `/repos/${repo}/issues/${pr}/labels?per_page=100`, opts)).map((l) => l.name);
   const hechas = [];
   for (const n of [0, 1, 2]) {
@@ -165,10 +165,6 @@ export async function etiquetar(repo, pr, r, evento, opts) {
       hechas.push(`-${etiqueta(n)}`);
     }
   }
-  if (evento === 'synchronize' && actuales.includes(ETIQUETA_APROBADO)) {
-    await api('DELETE', `/repos/${repo}/issues/${pr}/labels/${ETIQUETA_APROBADO}`, opts);
-    hechas.push(`-${ETIQUETA_APROBADO}`);
-  }
   if (!actuales.includes(r.etiqueta)) {
     await api('POST', `/repos/${repo}/issues/${pr}/labels`, { ...opts, cuerpo: { labels: [r.etiqueta] } });
     hechas.push(`+${r.etiqueta}`);
@@ -176,17 +172,17 @@ export async function etiquetar(repo, pr, r, evento, opts) {
   return hechas;
 }
 
-const USO = 'Uso: node .harness/riesgo.mjs [--json] (--files <ruta>... | --stdin | --base <ref> | --pr <n> --repo <dueño/repo> [--etiquetar] [--evento <acción>])';
+const USO = 'Uso: node .harness/riesgo.mjs [--json] (--files <ruta>... | --stdin | --base <ref> | --pr <n> --repo <dueño/repo> [--etiquetar])';
 
 export function parseArgs(argv) {
-  const o = { json: false, files: null, stdin: false, base: null, pr: null, repo: null, etiquetar: false, evento: '' };
+  const o = { json: false, files: null, stdin: false, base: null, pr: null, repo: null, etiquetar: false };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--json') o.json = true;
     else if (a === '--stdin') o.stdin = true;
     else if (a === '--etiquetar') o.etiquetar = true;
     else if (a === '--files') { o.files = []; while (i + 1 < argv.length && !argv[i + 1].startsWith('--')) o.files.push(argv[++i]); }
-    else if (['--base', '--pr', '--repo', '--evento'].includes(a)) {
+    else if (['--base', '--pr', '--repo'].includes(a)) {
       const v = argv[++i];
       if (!v || v.startsWith('--')) throw new Error(`${a} necesita un valor. ${USO}`);
       o[a.slice(2)] = v;
@@ -214,7 +210,7 @@ export async function main(argv = process.argv.slice(2), { fetchImpl, env = proc
   if (o.pr !== null && !token) throw new Error('--pr necesita GITHUB_TOKEN o GH_TOKEN en el entorno');
   const ficheros = o.files ?? (o.stdin ? stdin().split(/\r?\n/) : o.base ? ficherosDeGit(o.base) : await ficherosDelPr(o.repo, o.pr, opts));
   const r = clasificar(ficheros, rs);
-  if (o.etiquetar) r.cambios = await etiquetar(o.repo, o.pr, r, o.evento, opts);
+  if (o.etiquetar) r.cambios = await etiquetar(o.repo, o.pr, r, opts);
   console.log(o.json ? JSON.stringify(r) : render(r));
   if (!o.json && r.cambios) console.log(`Etiquetas: ${r.cambios.length ? r.cambios.join(' ') : 'sin cambios'}`);
   return r;

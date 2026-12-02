@@ -2,8 +2,8 @@ name: Riesgo del PR
 
 # Clasifica cada PR en riesgo 0 (solo documentación), 1 (código corriente) o 2 (CI, arnés e instrucciones de los agentes,
 # migraciones, autenticación, pagos, secretos o infraestructura) con .harness/riesgo.mjs, por las rutas que toca y sin LLM,
-# y deja una sola etiqueta `riesgo:N`. Con código nuevo (synchronize) retira `aprobado-riesgo`: la aprobación humana vale
-# para el código que se aprobó. Qué hace cada nivel al fusionar lo decide la organización (docs/riesgo.md).
+# y deja una sola etiqueta `riesgo:N`. Qué hace cada nivel al fusionar, y cómo se aprueba un riesgo 2, lo decide quien
+# fusiona (docs/riesgo.md). Si el clasificador falla, el job falla (bash con pipefail): nunca queda una etiqueta vieja en verde.
 #
 # Usa `pull_request_target` A PROPÓSITO: corre la versión del clasificador y de harness.config.json que está en la rama
 # base, así que un PR no puede rebajarse el nivel tocando sus propias reglas, y puede etiquetar. SEGURIDAD: hace checkout
@@ -44,13 +44,14 @@ jobs:
           package-manager-cache: false # sin caché automático: falla con "packageManager: pnpm" (ver pr-body.yml)
       - &clasificar
         name: Clasificar y etiquetar
+        shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           REPO: ${{ github.repository }}
-          EVENTO: ${{ github.event.action }}
         run: |
-          node .harness/riesgo.mjs --pr "$PR" --repo "$REPO" --etiquetar --evento "$EVENTO" | tee -a "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          node .harness/riesgo.mjs --pr "$PR" --repo "$REPO" --etiquetar | tee -a "$GITHUB_STEP_SUMMARY"
 
   clasificar-propio:
     name: Riesgo del PR (runners propios)

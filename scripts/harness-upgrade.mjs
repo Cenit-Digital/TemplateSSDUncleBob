@@ -94,7 +94,8 @@ function parseArgs(argv) {
     } else die(`Argumento desconocido: ${a}. ${USAGE}`);
   }
   if (!o.mode) die(`Falta el modo. ${USAGE}`);
-  if ((o.yes || o.json.length || o.planId) && o.mode !== '--apply') die(`--yes, --plan-id y --replace-json solo valen con --apply. ${USAGE}`);
+  if ((o.yes || o.planId) && o.mode !== '--apply') die(`--yes y --plan-id solo valen con --apply. ${USAGE}`);
+  if (o.json.length && o.mode !== '--apply' && o.mode !== '--plan') die(`--replace-json solo vale con --plan o --apply. ${USAGE}`);
   if (o.yes && o.planId) die(`Usa --yes o --plan-id, no los dos. ${USAGE}`);
   if (fs.existsSync(o.repo)) o.repo = pathToFileURL(path.resolve(o.repo)).href;
   return o;
@@ -251,7 +252,7 @@ function planId(tmp, ref, perfil, todo) {
 }
 
 /** Resumen de lo que haría --apply, agrupado, con el id para aplicarlo tal cual. */
-function printPlan(id, ref, perfil, todo, m) {
+function printPlan(id, ref, perfil, todo, m, opts) {
   const kinds = { add: [], update: [], exec: [] };
   for (const [f, content] of todo) {
     if (content === false) kinds.exec.push(f);
@@ -263,8 +264,17 @@ function printPlan(id, ref, perfil, todo, m) {
     if (kinds[k].length) console.log(`${label} (${kinds[k].length}):\n${kinds[k].map((f) => `  - ${f}`).join('\n')}`);
   }
   if (todo.size === 0) console.log('Nada que aplicar.');
-  else console.log(`\nNo se ha escrito nada. Para aplicar exactamente este plan:\n  node scripts/harness-upgrade.mjs --apply --plan-id ${id} --ref ${ref}${perfil !== COMPLETO ? ` --perfil ${perfil}` : ''}`);
-  if (m.mixedJson.length && perfil === COMPLETO) console.log(`Los JSON mixtos (${m.mixedJson.join(', ')}) solo se reemplazan con --replace-json.`);
+  else {
+    // El comando repite todo lo que cambia el plan: el perfil (si se dio o no es el implícito), el repo de la plantilla
+    // (si no es el de siempre) y cada --replace-json. Si no, --apply calcularía otro plan y se negaría.
+    const extra = [
+      ...(opts.perfil !== null || perfil !== COMPLETO ? [`--perfil ${perfil}`] : []),
+      ...(opts.repo !== DEFAULT_REPO ? [`--repo ${opts.repo}`] : []),
+      ...opts.json.map((f) => `--replace-json ${f}`),
+    ];
+    console.log(`\nNo se ha escrito nada. Para aplicar exactamente este plan:\n  node scripts/harness-upgrade.mjs --apply --plan-id ${id} --ref ${ref}${extra.map((x) => ` ${x}`).join('')}`);
+  }
+  if (m.mixedJson.length && perfil === COMPLETO && !opts.json.length) console.log(`Los JSON mixtos (${m.mixedJson.join(', ')}) solo se reemplazan con --replace-json (también en --plan).`);
 }
 
 /** Valida todo antes de escribir, pide confirmación, copia y añade al índice. Devuelve la salida. */
@@ -374,7 +384,7 @@ async function main() {
     if (opts.mode === '--diff' || opts.mode === '--apply') for (const f of differs) if (opts.mode === '--diff' || todo.has(f)) showDiff(tmp, f, todo.get(f));
     if (drift > 0 && opts.mode !== '--apply') fail(`Deriva en ${drift} comprobación(es).`);
     const id = planId(tmp, ref, perfil, todo);
-    if (opts.mode === '--plan') printPlan(id, ref, perfil, todo, m);
+    if (opts.mode === '--plan') printPlan(id, ref, perfil, todo, m, opts);
     if (opts.mode === '--apply' && opts.planId && opts.planId !== id) die(`El plan cambió desde que lo aprobaste (${opts.planId} → ${id}): vuelve a lanzar --plan y revísalo.`);
     process.exitCode = opts.mode === '--apply' ? await applyChanges(tmp, m, todo, opts.yes || Boolean(opts.planId)) : Number(drift > 0);
   } finally {

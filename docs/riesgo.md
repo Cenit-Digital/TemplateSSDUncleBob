@@ -8,9 +8,9 @@
 
 | Nivel | Qué cubre | Qué pasa al fusionar (en Cenit Digital) |
 | --- | --- | --- |
-| `riesgo:0` | Solo documentación: Markdown, `docs/`, plantillas de issue y PR, licencia | Se fusiona al verde |
+| `riesgo:0` | Solo documentación: Markdown y texto, imágenes de `docs/`, plantilla de PR, licencia | Se fusiona al verde |
 | `riesgo:1` | El resto: código y configuración corrientes, dependencias | Se fusiona al verde; entra en el muestreo de revisión a posteriori |
-| `riesgo:2` | CI y workflows; el arnés y las instrucciones de los agentes (`AGENTS.md`, `CLAUDE.md`, `.claude/`, `.codex/`…); migraciones y esquemas de datos; autenticación, sesiones y permisos; pagos y facturación; secretos y credenciales; infraestructura y despliegue (Kubernetes, Ansible, Terraform, Dockerfile, compose) | **No se fusiona** sin la etiqueta `aprobado-riesgo`, puesta por una persona; un push nuevo la retira |
+| `riesgo:2` | CI, workflows y `CODEOWNERS`; el arnés y las instrucciones de los agentes (`AGENTS.md` y `CLAUDE.md` en cualquier carpeta, `.claude/`, `.codex/`, `.cursor/`, instrucciones de Copilot…); migraciones y esquemas de datos; autenticación, sesiones y permisos; pagos y facturación; secretos y credenciales; infraestructura y despliegue (Kubernetes, Ansible, Terraform, Dockerfile, compose) | **El vigía no lo fusiona nunca.** Lo fusiona un socio pidiéndoselo a Hermes: `merge_pull_request` de `/mcp/gh` es una herramienta ⚠ del Nodo (solicitud y botón), y la fusión la hace la App `cenit-factoria`, no la cuenta con la que trabajan los agentes |
 
 El nivel del PR es el **máximo** de sus ficheros: un solo workflow tocado hace riesgo 2 un PR de documentación. Un
 fichero que encaja en una regla de nivel 2 es 2 aunque sea Markdown (`AGENTS.md`). Un renombrado cuenta por sus dos
@@ -25,10 +25,12 @@ otro es juicio. Manda el más exigente de los dos.
 - El workflow **«Riesgo del PR»** (`.github/workflows/riesgo.yml`) corre en cada PR con `pull_request_target`: usa el
   clasificador y la configuración **de la rama base**, así que un PR no puede rebajarse el nivel editando sus propias
   reglas, y no ejecuta nada del código del PR (lee sus ficheros por la API). Deja una sola etiqueta `riesgo:N`.
-- Cuando llega código nuevo a un PR (`synchronize`), retira `aprobado-riesgo`: la aprobación vale para el código que se
-  revisó.
-- Qué hace cada nivel al fusionar no lo decide el repo sino la organización (en Cenit Digital, el fusionador automático
-  del servidor y el botón de aprobación de Hermes). Fuera de Cenit Digital, la etiqueta sirve igual de señal para la
+- Si el clasificador falla (la API no responde, un JSON roto), el job falla: nunca queda en verde con una etiqueta vieja.
+- Las rutas se comparan **sin distinguir mayúsculas** (`Kubernetes/`, `Dockerfile`, `001.SQL`).
+- Qué hace cada nivel al fusionar, y cómo se aprueba un riesgo 2, no lo decide el repo sino quien fusiona. En Cenit
+  Digital, el fusionador automático del servidor calcula el nivel él mismo con este clasificador (no se fía de la
+  etiqueta, que también vale para los repos sin el workflow) y retiene todo riesgo 2; la aprobación es la fusión con
+  botón de Hermes, que va ligada al commit que se fusiona. Fuera de Cenit Digital, la etiqueta sirve de señal para la
   protección de rama o para quien fusiona.
 
 ## Probarlo en local

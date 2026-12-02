@@ -41,8 +41,10 @@ No se adoptan la wiki `02-DOCS`, `01-TOOLS`, el catálogo de skills ni la autoac
 
 ## Consecuencias
 
-- Cada PR lleva `riesgo:N`. Qué hace cada nivel al fusionar lo decide la organización: en Cenit-Digital, riesgo 2
-  queda retenido hasta la aprobación humana. Como `AGENTS.md`, `CLAUDE.md` y `.harness/` son riesgo 2, toda
+- Cada PR lleva `riesgo:N`. Qué hace cada nivel al fusionar lo decide la organización: en Cenit-Digital el fusionador
+  automático retiene todo riesgo 2 y lo fusiona un socio con el botón de Hermes (la herramienta ⚠ `merge_pull_request`
+  del Nodo, que fusiona con la App `cenit-factoria`). No hay etiqueta de aprobación en la plantilla: una etiqueta la puede
+  poner la misma cuenta con la que trabajan los agentes, y retirarla a tiempo tras cada push depende de carreras de eventos. Como `AGENTS.md`, `CLAUDE.md` y `.harness/` son riesgo 2, toda
   actualización del arnés en un derivado necesita esa aprobación.
 - La versión de la plantilla deja de deducirse de los commits: está en `.harness/plantilla.json` y la lee `doctor`.
 - Para publicar una versión, `.harness/plantilla.json` de la plantilla debe llevar la misma versión que el tag.

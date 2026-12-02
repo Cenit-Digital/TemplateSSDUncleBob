@@ -1390,7 +1390,7 @@ test('--plan: no escribe nada, agrupa lo que se añade y lo que se actualiza y d
   assert.match(r2.out, new RegExp(`Plan ${id} `), 'el mismo estado da el mismo id');
   assert.match(r1.out, /Se añaden \(2\):\n {2}- dir\/b\.txt\n {2}- ver\.json/);
   assert.match(r1.out, /Se actualizan \(1\):\n {2}- a\.txt/);
-  assert.match(r1.out, new RegExp(`--apply --plan-id ${id} --ref v1\\.0\\.0`));
+  assert.match(r1.out, new RegExp(`--apply --plan-id ${id} --ref v1\\.0\\.0 --repo \\S+`), 'una plantilla que no es la de siempre va en el comando');
   assert.doesNotMatch(r1.out, /diff --git/);
   assert.equal(rd(p, 'a.txt'), antes);
 });
@@ -1416,4 +1416,20 @@ test('argumentos de v0.8: --plan-id y --yes juntos, --plan-id fuera de --apply y
     const r = exec(BASE, proj({}), args);
     assert.equal(r.code, 2, `${args.join(' ')}: ${r.out}`);
   }
+});
+
+test('--plan: el comando que sugiere repite el perfil y los --replace-json, y aplicarlo tal cual funciona', () => {
+  const t = tplV({ perfiles: { minimo: ['a.txt'] } });
+  const p = proj({ 'ver.json': '{"version":"v1.0.0","perfil":"minimo"}\n', 'cfg.json': '{"k":2}\n' });
+  git(p, 'commit', '-qam', 'minimo');
+  const plan = exec(t, p, ['--plan', '--perfil', 'completo', '--replace-json', 'cfg.json']);
+  const cmd = /node scripts\/harness-upgrade\.mjs (--apply --plan-id \S+ .*)$/m.exec(plan.out)?.[1];
+  assert.ok(cmd, plan.out);
+  assert.match(cmd, /--perfil completo/);
+  assert.match(cmd, /--replace-json cfg\.json/);
+  const args = cmd.split(' ').filter((a, i, all) => !(a === '--repo' || all[i - 1] === '--repo'));
+  const r = exec(t, p, args);
+  assert.equal(r.code, 0, r.out);
+  assert.equal(rd(p, 'cfg.json'), '{"k":1}\n');
+  assert.equal(verDe(p).perfil, 'completo');
 });

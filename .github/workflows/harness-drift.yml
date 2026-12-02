@@ -56,4 +56,7 @@ jobs:
           WORKFLOW: ${{ github.workflow }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           STATUS: ${{ steps.check.outputs.status }}
-        run: node .harness/ci-report.mjs --event schedule --branch main --workflow "$WORKFLOW" --status "$STATUS" --run-url "$RUN_URL"
+        run: >-
+          node .harness/ci-report.mjs --event schedule --branch main --workflow "$WORKFLOW" --status "$STATUS" --run-url "$RUN_URL"
+          --texto-fallo "El arnés de este repo no está al día con la plantilla. No es un fallo de código ni hay nada que revertir: prepara un PR con node scripts/harness-upgrade.mjs --plan y --apply --plan-id <id>."
+          --texto-ok "El arnés vuelve a estar al día con la plantilla."
