@@ -433,7 +433,8 @@ test('el bloque real de AGENTS.md coincide con su fuente en la plantilla', () =>
   assert.match(r.out, /bloque gestionado al día/);
 });
 
-test('el manifiesto real clasifica cada fichero rastreado en exactamente una categoría', () => {
+// En un derivado el manifiesto es el de la plantilla y no lista lo del proyecto (package.json, apps/…): solo vale aquí.
+test('el manifiesto real clasifica cada fichero rastreado en exactamente una categoría', { skip: SOLO_PLANTILLA }, () => {
   const m = JSON.parse(fs.readFileSync(path.join(REPO, 'harness.manifest.json'), 'utf8'));
   const cats = ['template', 'optional', 'mixedBlock', 'mixedJson', 'project', 'excluded'];
   const covers = (e, f) => (e.endsWith('/') ? f.startsWith(e) : f === e);
@@ -865,7 +866,7 @@ test('AGENTS.md tiene menos de 200 líneas (se carga entero en cada sesión)', (
   assert.ok(n < 200, `AGENTS.md tiene ${n} líneas; debe tener menos de 200 (el objetivo, unas 100)`);
 });
 
-test('la parte del proyecto de AGENTS.md no cita el ADR ni el seguimiento retirado', () => {
+test('la parte del proyecto de AGENTS.md no cita el ADR ni el seguimiento retirado', { skip: SOLO_PLANTILLA }, () => {
   const text = projectPart(readRepo('AGENTS.md'));
   const hit = /\badr\b|docs\/decisiones/i.exec(text) ?? /\bD\d{1,2}\b/.exec(text) ?? /feature_list|progress\/|project-spec|una sola feature/i.exec(text);
   assert.equal(hit, null, `AGENTS.md cita «${hit?.[0]}», que los derivados no tienen o está retirado`);
