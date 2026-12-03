@@ -433,7 +433,8 @@ test('el bloque real de AGENTS.md coincide con su fuente en la plantilla', () =>
   assert.match(r.out, /bloque gestionado al día/);
 });
 
-test('el manifiesto real clasifica cada fichero rastreado en exactamente una categoría', () => {
+// En un derivado el manifiesto es el de la plantilla y no lista lo del proyecto (package.json, apps/…): solo vale aquí.
+test('el manifiesto real clasifica cada fichero rastreado en exactamente una categoría', { skip: SOLO_PLANTILLA }, () => {
   const m = JSON.parse(fs.readFileSync(path.join(REPO, 'harness.manifest.json'), 'utf8'));
   const cats = ['template', 'optional', 'mixedBlock', 'mixedJson', 'project', 'excluded'];
   const covers = (e, f) => (e.endsWith('/') ? f.startsWith(e) : f === e);
