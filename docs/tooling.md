@@ -48,7 +48,7 @@ rsc-harness) y decide:
 
 | Caso | Claude Code | Codex |
 | --- | --- | --- |
-| `git commit -m` sin gitmoji | deniega y propone el mensaje corregido | igual |
+| `git commit -m` o `gh pr create\|edit --title` sin gitmoji | deniega y propone el mensaje con el gitmoji de su tipo (`fix` → 🐛, `docs` → 📝; si no, ✨) | igual |
 | Destruye trabajo o historia: `reset --hard`, `clean -f`, `checkout -- .`, `restore .`, `--no-verify`, `branch -D`, `dd`/`mkfs` sobre un disco, `rm -rf` de `/`, `~`, `$HOME` o `.git` | pide confirmación (`ask`) | deniega con la explicación |
 | Push forzado a la rama por defecto, `main`, `master`, una etiqueta, `--all`, `--mirror`, `--tags` o con HEAD separado | pide confirmación | deniega |
 | Commit o push sin publicar que lleva un fichero con nombre de credencial | pide confirmación | deniega |

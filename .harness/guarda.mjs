@@ -15,7 +15,8 @@
 //   - Pide confirmación antes de un commit o un push que lleve ficheros con nombre de credencial (.env, .env.*, *.pem,
 //     *.key, secrets/), salvo .env.example/.sample/.template/.simulado. rsc no lo hace en nivel técnico; aquí sí.
 //   - Exige gitmoji en los `git commit -m` que puede leer (`✨ feat(x): …` o `feat(x): ✨ …`); si no, lo deniega con la
-//     forma de corregirlo. El título del PR (asunto del squash) lo comprueba el modo `entrada` en «Riesgo del PR».
+//     forma de corregirlo, con el gitmoji de su tipo (fix → 🐛, docs → 📝…). Igual con el título de `gh pr create|edit
+//     --title`, que es el asunto del squash; el modo `entrada` lo vuelve a comprobar en «Riesgo del PR».
 // Lo que no puede leer con certeza lo deja pasar, y si algo falla por dentro también: una guarda que adivina o que rompe
 // la shell acaba desactivada. Sin dependencias.
 
@@ -196,16 +197,65 @@ export function credencialesQueSeEntregan(cmd, ctx) {
   return [...encontrados].sort();
 }
 
+// Gitmoji que corresponde a cada tipo de commit convencional (gitmoji.dev); sin tipo conocido, ✨.
+const GITMOJI_DEL_TIPO = {
+  feat: '✨', fix: '🐛', docs: '📝', refactor: '♻️', test: '✅', perf: '⚡️', chore: '🔧', build: '📦️', ci: '👷',
+  style: '🎨', revert: '⏪️', security: '🔒️', deps: '⬆️', release: '🔖',
+};
+const TIPO = /^([a-zA-Z]+)(\([^)]*\))?!?:\s*/;
+const TABLA = '(✨ funcionalidad · 🐛 arreglo · 📝 docs · ♻️ refactor · ✅ tests · ⚡️ rendimiento · 🔧 configuración · 👷 CI · 🔖 versión; tabla en gitmoji.dev)';
+
+/** Las dos formas válidas de un asunto sin gitmoji, con el gitmoji de su tipo: [delante, tras el tipo]. */
+export function conGitmoji(asunto) {
+  const t = String(asunto ?? '').trim();
+  const tipo = TIPO.exec(t)?.[1]?.toLowerCase();
+  const g = GITMOJI_DEL_TIPO[tipo] ?? '✨';
+  return [`${g} ${t}`, TIPO.test(t) ? t.replace(TIPO, (m) => `${m.trimEnd()} ${g} `) : `${g} ${t}`];
+}
+
+/** Títulos legibles de `gh pr create|new|edit --title/-t` en la orden (sin variables de shell, que no se pueden leer). */
+export function titulosDePr(cmd) {
+  if (!/\bgh\b/.test(cmd) || !/\bpr\b/.test(cmd)) return [];
+  let trozos;
+  try { trozos = SH.expand(cmd); } catch { return []; }
+  const titulos = new Set();
+  for (const s of trozos) {
+    if (!ejecuta(s, 'gh')) continue;
+    let palabras;
+    try { palabras = SH.words(s).map((w) => w.text); } catch { continue; }
+    const k = palabras.findIndex((w, i) => w === 'pr' && ['create', 'new', 'edit'].includes(palabras[i + 1]));
+    if (k < 0) continue;
+    const args = palabras.slice(k + 2);
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      const v = a === '--title' || a === '-t' ? args[i + 1]
+        : a.startsWith('--title=') ? a.slice('--title='.length)
+          : /^-t[^-]/.test(a) ? a.slice(2) : undefined;
+      if (typeof v === 'string' && v.trim() && !v.includes('$') && !v.includes('`')) titulos.add(v);
+    }
+  }
+  return [...titulos];
+}
+
 /** Decisión para una orden: {decision: 'deny'|'ask'|null, motivo}. deny gana a ask. */
 export function evaluar(cmd, ctx) {
   const sinGitmoji = commitMessages(cmd).filter((m) => !hasGitmoji(m));
   if (sinGitmoji.length) {
     const asunto = sinGitmoji[0].split(/\r?\n/, 1)[0].trim();
+    const [delante, tras] = conGitmoji(asunto);
     return {
       decision: 'deny',
       motivo: `${PREFIJO}: el mensaje del commit no lleva gitmoji («${asunto}»). Repite el commit con el gitmoji delante `
-        + `o tras el tipo: «✨ ${asunto}» o «${asunto.replace(/^([a-zA-Z]+(\([^)]*\))?!?:\s*)/, '$1✨ ')}» `
-        + '(✨ funcionalidad · 🐛 arreglo · 📝 docs · ♻️ refactor · ✅ tests · ⚡️ rendimiento · 🔧 configuración · 👷 CI · 🔖 versión; tabla en gitmoji.dev).',
+        + `o tras el tipo: «${delante}» o «${tras}» ${TABLA}.`,
+    };
+  }
+  const titulo = titulosDePr(cmd).find((t) => !hasGitmoji(t));
+  if (titulo !== undefined) {
+    const [delante, tras] = conGitmoji(titulo.trim());
+    return {
+      decision: 'deny',
+      motivo: `${PREFIJO}: el título del PR no lleva gitmoji («${titulo.trim()}») y es el asunto del squash; «Riesgo del PR» `
+        + `lo dejaría en rojo. Repite la orden con «${delante}» o «${tras}» ${TABLA}.`,
     };
   }
   const motivos = reglasDePeligro(cmd, ctx).map((h) => h.motivo);
@@ -244,7 +294,7 @@ export function credencialesDelPr(base, head, cwd = process.cwd()) {
 export function problemaDelTitulo(titulo, tipoAutor) {
   if (tipoAutor === 'Bot') return null;
   return hasGitmoji(titulo ?? '') ? null
-    : `el título del PR no lleva gitmoji («${String(titulo ?? '').trim()}»): ponlo delante o tras el tipo, p. ej. «✨ feat(x): …» o «feat(x): ✨ …»`;
+    : `el título del PR no lleva gitmoji («${String(titulo ?? '').trim()}»): edítalo a «${conGitmoji(titulo)[0]}» o «${conGitmoji(titulo)[1]}»`;
 }
 
 /** Entrada del PR por la API (sin ejecutar nada del PR): ficheros de credenciales añadidos o cambiados y título. */

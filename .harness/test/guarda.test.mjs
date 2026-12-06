@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { esNombreDeCredencial, evaluar, hook, reglasDePeligro, credencialesDelPr, contextoGit } from '../guarda.mjs';
+import { esNombreDeCredencial, evaluar, hook, reglasDePeligro, credencialesDelPr, contextoGit, conGitmoji, titulosDePr, problemaDelTitulo } from '../guarda.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'guarda.mjs');
 const dirs = [];
@@ -84,8 +84,9 @@ test('push forzado: a una rama de PR pasa (rebase normal); a la rama por defecto
 test('gitmoji: el commit sin gitmoji se deniega con la forma de corregirlo; con él pasa', () => {
   const r = evaluar('git commit -m "feat(api): paginación"', ctx());
   assert.equal(r.decision, 'deny');
-  assert.match(r.motivo, /✨ feat\(api\): paginación/);
-  assert.match(r.motivo, /feat\(api\): ✨ paginación/);
+  assert.match(r.motivo, /«✨ feat\(api\): paginación»/);
+  assert.match(r.motivo, /«feat\(api\): ✨ paginación»/);
+  assert.match(evaluar('git commit -m "fix: el puerto"', ctx()).motivo, /«🐛 fix: el puerto» o «fix: 🐛 el puerto»/);
   for (const cmd of ['git commit -m "✨ feat(api): paginación"', 'git commit -m "feat(api): ✨ paginación"',
     'git commit -m ":sparkles: feat: x"', 'git commit -m "fixup! algo"', 'git commit', 'git commit -F msg.txt',
     'git commit --amend --no-edit', 'git commit -m "$MSG"'])
@@ -156,4 +157,31 @@ test('CLI del hook: falla abierta con una entrada rota y no imprime nada si no h
 test('reglasDePeligro devuelve cada hallazgo una vez aunque la orden se lea por dos caminos', () => {
   assert.deepEqual(reglasDePeligro('git reset --hard', ctx()).map((h) => h.id), ['git-reset-hard']);
   assert.deepEqual(reglasDePeligro('git push --force origin main', ctx()).map((h) => h.id), ['git-push-force']);
+});
+
+test('gitmoji del tipo convencional en la sugerencia (fix → 🐛, docs → 📝; sin tipo, ✨)', () => {
+  assert.deepEqual(conGitmoji('fix(o3): el puerto'), ['🐛 fix(o3): el puerto', 'fix(o3): 🐛 el puerto']);
+  assert.deepEqual(conGitmoji('docs: guía'), ['📝 docs: guía', 'docs: 📝 guía']);
+  assert.deepEqual(conGitmoji('feat!: rompe'), ['✨ feat!: rompe', 'feat!: ✨ rompe']);
+  assert.deepEqual(conGitmoji('PLAT-12 · Paginación'), ['✨ PLAT-12 · Paginación', '✨ PLAT-12 · Paginación']);
+});
+
+test('título de gh pr create/edit: sin gitmoji se deniega con la corrección; con él, sin leerlo o con --fill pasa', () => {
+  for (const cmd of ['gh pr create --title "fix(o3): el puerto" --body x', "cd w && gh pr create -t 'feat: a; b' -b x",
+    'gh pr edit 12 --title="docs: guía"', 'gh pr new -tchore:x', 'bash -c "gh pr create --title chore:x"']) {
+    assert.equal(decision(cmd), 'deny', cmd);
+  }
+  assert.match(evaluar('gh pr create --title "fix(o3): el puerto" --body x', ctx()).motivo, /«🐛 fix\(o3\): el puerto»/);
+  for (const cmd of ['gh pr create --title "🐛 fix(o3): el puerto"', 'gh pr create --title "fix: 🐛 a & b" --body "x"',
+    'gh pr create --fill', 'gh pr create --title "$TITULO"', 'gh pr edit 3 --body "sin título"', 'gh pr view 3 --json title',
+    'echo gh pr create --title "fix: x"', 'gh issue create --title "fix: x"']) {
+    assert.equal(decision(cmd), null, cmd);
+  }
+  assert.deepEqual(titulosDePr('gh pr create --title "a & b" -B main'), ['a & b']);
+});
+
+test('modo entrada: la sugerencia del título lleva el gitmoji de su tipo y los bots no se comprueban', () => {
+  assert.match(problemaDelTitulo('fix: x', 'User'), /«🐛 fix: x» o «fix: 🐛 x»/);
+  assert.equal(problemaDelTitulo('fix: x', 'Bot'), null);
+  assert.equal(problemaDelTitulo('⬆️ deps: x', 'User'), null);
 });
