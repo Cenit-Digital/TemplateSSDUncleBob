@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"$(git rev-parse --show-toplevel)/.harness/guarda.mjs\" codex",
+            "command": "r=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$r/.harness/guarda.mjs\" ] && node \"$r/.harness/guarda.mjs\" codex || true",
             "timeout": 10,
             "statusMessage": "Guarda del arnés"
           }

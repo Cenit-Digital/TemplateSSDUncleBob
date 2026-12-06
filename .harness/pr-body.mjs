@@ -19,6 +19,8 @@ export const CHECKBOX = 'Diff revisado en local antes de empujar';
 export const RECUPERACION = 'Recuperación excepcional';
 export const CAMPOS_RECUPERACION = ['Autorizada por', 'Motivo', 'Alcance', 'Prueba del bloqueante', 'Resultado'];
 const RESULTADOS = ['superada', 'bloqueada'];
+// Un valor vacío o el de relleno de la plantilla de docs/riesgo.md («…», «...», «<…>») no cuenta como rellenado.
+const RELLENO = /^(?:|…+|\.{3,}|<[^>]*>)$/;
 
 const norm = (s) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -79,8 +81,10 @@ export function checkBody(body) {
     if (t && norm(t[2]) === box) { marked = Boolean(marked) || t[1] !== ' '; continue; }
     if (current && line.trim() !== '') filled.set(current, true);
     if (current === norm(RECUPERACION)) {
-      const c = /^\s*(?:[-*+]\s+)?(?:\*\*)?([^:*]+?)(?:\*\*)?\s*:\s*(.*)$/.exec(line);
-      if (c && c[2].trim()) campos.set(norm(c[1]), c[2].trim());
+      // «- **Campo:** valor», «- *Campo*: valor» o «Campo: valor»; el énfasis no forma parte del campo ni del valor.
+      const c = /^\s*(?:[-*+]\s+)?[*_]*([^:*_]+?)[*_]*\s*:\s*[*_]*\s*(.*?)\s*[*_]*\s*$/.exec(line);
+      const valor = c ? c[2].replace(/\*+/g, '').trim() : '';
+      if (c && !RELLENO.test(valor)) campos.set(norm(c[1]), valor);
     }
   }
   const problems = [];
@@ -94,7 +98,8 @@ export function checkBody(body) {
       if (!campos.has(norm(campo))) problems.push(`la sección «${RECUPERACION}» no dice «${campo}: …»`);
     }
     const resultado = campos.get(norm('Resultado'));
-    if (resultado && !RESULTADOS.includes(norm(resultado).split(/[ .,;:(]/)[0])) problems.push(`«Resultado» de la recuperación debe empezar por «superada» o «bloqueada»`);
+    const elegido = resultado && RESULTADOS.filter((r) => new RegExp(`\\b${r}\\b`).test(norm(resultado)));
+    if (resultado && (!RESULTADOS.includes(norm(resultado).split(/[ .,;:(|]/)[0]) || elegido.length > 1)) problems.push(`«Resultado» de la recuperación debe empezar por «superada» o «bloqueada»`);
   }
   if (marked === null) problems.push(`falta la casilla «${CHECKBOX}»`);
   else if (!marked) problems.push(`la casilla «${CHECKBOX}» no está marcada`);

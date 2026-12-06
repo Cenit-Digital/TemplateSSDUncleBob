@@ -42,20 +42,25 @@ Si un proyecto quiere un hook, que sea barato (p. ej. el lint del fichero tocado
 ## Guarda de shell (hooks de Claude Code y Codex)
 
 Desde la v0.8.4 hay **un** hook, barato y sin red: `.harness/guarda.mjs`, en `PreToolUse` sobre `Bash`
-(`.claude/settings.json` y `.codex/hooks.json`, con 10 s de tope). No corre tests ni compila. Lee la orden, la
-desenvuelve (`bash -c`, `sh -c`, `eval`, `env`, `sudo`, `$(…)`, heredocs; `.harness/shell-unwrap.mjs`, copiado de
-rsc-harness) y decide:
+(`.claude/settings.json` y `.codex/hooks.json`, con 10 s de tope). No corre tests ni compila. Separa la orden donde
+la shell ejecutaría una cosa tras otra (nunca dentro de comillas) y mira las palabras de cada orden ejecutada, no el
+texto: un mensaje de commit o un `grep` que mencionen `reset --hard` no cuentan. Desenvuelve `bash -c`, `eval`, `$(…)`,
+las comillas invertidas, `( … )`, `{ …; }`, `if`/`for`, los envoltorios (`sudo -u x`, `env`, `nice`, `ionice`,
+`timeout`, `stdbuf`, `nohup`, `xargs`) y el heredoc que se le da a una shell (`bash <<EOF`); el de `cat > f <<EOF` es
+texto. Sigue los `cd` y `git -C` para saber en qué repo corre cada orden (`.harness/shell-unwrap.mjs`, copiado de
+rsc-harness, más `ordenes()` de la guarda). No es un intérprete de shell: funciones, alias y variables no se resuelven,
+y un `cd "$X"` deja el directorio como desconocido. Después decide:
 
 | Caso | Claude Code | Codex |
 | --- | --- | --- |
 | `git commit -m` o `gh pr create\|edit --title` sin gitmoji | deniega y propone el mensaje con el gitmoji de su tipo (`fix` → 🐛, `docs` → 📝; si no, ✨) | igual |
-| Destruye trabajo o historia: `reset --hard`, `clean -f`, `checkout -- .`, `restore .`, `--no-verify`, `branch -D`, `dd`/`mkfs` sobre un disco, `rm -rf` de `/`, `~`, `$HOME` o `.git` | pide confirmación (`ask`) | deniega con la explicación |
-| Push forzado a la rama por defecto, `main`, `master`, una etiqueta, `--all`, `--mirror`, `--tags` o con HEAD separado | pide confirmación | deniega |
-| Commit o push sin publicar que lleva un fichero con nombre de credencial | pide confirmación | deniega |
+| Destruye trabajo o historia: `reset --hard`, `clean -f` (no con `-n`), `checkout -- .`, `restore .` (no `--staged` solo), `--no-verify` o `commit -n`, `branch -D`, `dd of=/dev/…`, `mkfs`, `rm -rf` de `/`, `~`, `$HOME`, el proyecto o su `.git` (también `/*`, `~/*` o tras un `cd`) | pide confirmación (`ask`) | deniega con la explicación |
+| Push forzado o borrado (`--delete`, `:rama`) de la rama por defecto, `main`, `master` o una etiqueta; `--mirror`; forzado con `--all`/`--tags` o con HEAD separado | pide confirmación | deniega |
+| Commit (también tras un `git add` en la misma orden) o push sin publicar que lleva un fichero con nombre de credencial | pide confirmación | deniega |
 
 Lo demás pasa: push forzado a una rama de PR tras un rebase, `rm -rf node_modules`, SQL, `curl | bash` o una orden que
-solo se menciona (`echo "git reset --hard"`). Si la entrada es ilegible o el script falla, **falla abierto**: la sesión
-sigue y la CI comprueba lo mismo después (`docs/riesgo.md`).
+solo se menciona (`echo "git reset --hard"`). Si la entrada es ilegible, el script falla, la orden no corre en un repo o
+git no responde, **falla abierto**: la sesión sigue y la CI comprueba lo mismo después (`docs/riesgo.md`).
 
 Avisos verificados en la documentación oficial (2026-12-06):
 

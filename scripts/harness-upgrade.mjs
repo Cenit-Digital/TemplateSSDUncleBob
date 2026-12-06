@@ -134,7 +134,7 @@ function loadManifest(dir, files) {
       if (!/^[a-z][a-z0-9-]*$/.test(n) || n === COMPLETO) die(`harness.manifest.json: perfil «${n}» no válido (minúsculas; «${COMPLETO}» es el implícito).`);
       if (!Array.isArray(entries) || !entries.every(safe)) die(`harness.manifest.json: el perfil «${n}» debe ser una lista de rutas relativas seguras.`);
       for (const e of entries) {
-        if (![...m.template, ...m.optional, ...m.mixedBlock, ...m.mixedJson].some((x) => x === e || (x.endsWith('/') && covers(x, e)))) die(`harness.manifest.json: el perfil «${n}» lista «${e}», que no es una entrada de template, optional, mixedBlock ni mixedJson (ni un fichero de uno de sus directorios).`);
+        if (![...m.template, ...m.optional, ...m.mixedBlock].includes(e)) die(`harness.manifest.json: el perfil «${n}» lista «${e}», que no es una entrada de template, optional ni mixedBlock.`);
       }
     }
   }
@@ -312,8 +312,7 @@ function printPlan(id, ref, perfil, todo, m, opts) {
     ];
     console.log(`\nNo se ha escrito nada. Para aplicar exactamente este plan:\n  node scripts/harness-upgrade.mjs --apply --plan-id ${id} --ref ${ref}${extra.map((x) => ` ${x}`).join('')}`);
   }
-  const mixtos = m.mixedJson.filter((f) => perfil === COMPLETO || (m.perfiles?.[perfil] ?? []).includes(f));
-  if (mixtos.length && !opts.json.length) console.log(`Los JSON mixtos (${mixtos.join(', ')}) solo se reemplazan con --replace-json (también en --plan).`);
+  if (m.mixedJson.length && perfil === COMPLETO && !opts.json.length) console.log(`Los JSON mixtos (${m.mixedJson.join(', ')}) solo se reemplazan con --replace-json (también en --plan).`);
 }
 
 /** Valida todo antes de escribir, pide confirmación, copia y añade al índice. Devuelve la salida. */
@@ -363,7 +362,7 @@ async function main() {
     const inPerfil = perfil === COMPLETO ? () => true : (f) => m.perfiles[perfil].some((e) => covers(e, f));
     if (perfil !== COMPLETO) ok(`perfil «${perfil}»: solo se compara lo que el perfil propaga.`);
     const mixedBlock = m.mixedBlock.filter(inPerfil);
-    const mixedJson = m.mixedJson.filter(inPerfil);
+    const mixedJson = perfil === COMPLETO ? m.mixedJson : [];
     const owned = files.filter((f) => m.template.some((e) => covers(e, f)) && inPerfil(f));
     const optional = files.filter((f) => m.optional.some((e) => covers(e, f)) && inPerfil(f));
     const links = [...owned, ...optional, ...mixedJson, m.blockSource].filter((f) => modes.get(f) === '120000');

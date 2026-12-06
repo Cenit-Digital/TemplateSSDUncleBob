@@ -2,8 +2,9 @@ name: Riesgo del PR
 
 # Clasifica cada PR en riesgo 0 (solo documentación), 1 (código corriente) o 2 (CI, arnés e instrucciones de los agentes,
 # migraciones, autenticación, pagos, secretos o infraestructura) con .harness/riesgo.mjs, por las rutas que toca y sin LLM,
-# y deja una sola etiqueta `riesgo:N`. Después comprueba la entrada del PR: título con gitmoji y sin ficheros de credenciales. Qué hace cada nivel al fusionar, y cómo se aprueba un riesgo 2, lo decide quien
-# fusiona (docs/riesgo.md). Si el clasificador falla, el job falla (bash con pipefail): nunca queda una etiqueta vieja en verde.
+# y deja una sola etiqueta `riesgo:N`. Después comprueba la entrada del PR: título con gitmoji y sin ficheros de
+# credenciales. Qué hace cada nivel al fusionar, y cómo se aprueba un riesgo 2, lo decide quien fusiona (docs/riesgo.md).
+# Si el clasificador falla, el job falla (bash con pipefail): nunca queda una etiqueta vieja en verde.
 #
 # Usa `pull_request_target` A PROPÓSITO: corre la versión del clasificador y de harness.config.json que está en la rama
 # base, así que un PR no puede rebajarse el nivel tocando sus propias reglas, y puede etiquetar. SEGURIDAD: hace checkout

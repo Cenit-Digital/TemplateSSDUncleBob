@@ -11,15 +11,15 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { esNombreDeCredencial, evaluar, hook, reglasDePeligro, credencialesDelPr, contextoGit, conGitmoji, titulosDePr, problemaDelTitulo } from '../guarda.mjs';
+import { esNombreDeCredencial, evaluar, hook, reglasDePeligro, credencialesDelPr, contextoGit, conGitmoji, titulosDePr, problemaDelTitulo, ordenes, entradaDelPr } from '../guarda.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'guarda.mjs');
 const dirs = [];
 after(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
-/** Contexto falso: rama actual y etiquetas a medida, sin repo (las credenciales no entran). */
-const ctx = ({ actual = 'feat/x', porDefecto = 'main', etiquetas = [] } = {}) => ({
-  esRepo: () => false, ramaPorDefecto: () => porDefecto, ramaActual: () => actual,
+/** Contexto falso: rama actual y etiquetas a medida; git no responde a nada más (las credenciales no entran). */
+const ctx = ({ actual = 'feat/x', porDefecto = 'main', etiquetas = [], esRepo = true } = {}) => ({
+  esRepo: () => esRepo, raiz: () => '/w/proyecto', ramaPorDefecto: () => porDefecto, ramaActual: () => actual,
   esEtiqueta: (n) => etiquetas.includes(n), git: () => ({ status: 1, stdout: '' }),
 });
 const decision = (cmd, c = ctx()) => evaluar(cmd, c).decision;
@@ -184,4 +184,114 @@ test('modo entrada: la sugerencia del título lleva el gitmoji de su tipo y los 
   assert.match(problemaDelTitulo('fix: x', 'User'), /«🐛 fix: x» o «fix: 🐛 x»/);
   assert.equal(problemaDelTitulo('fix: x', 'Bot'), null);
   assert.equal(problemaDelTitulo('⬆️ deps: x', 'User'), null);
+});
+
+test('las reglas miran las palabras de cada orden ejecutada, no el texto (revisión de v0.8.4)', () => {
+  const casos = [
+    ['git commit -m "📝 docs: no hagas git reset --hard en main"', null], ['grep -n mkfs docs/tooling.md', null],
+    ['echo dd of=/dev/sda', null], ['dd if=a.img of=b.img', null], ['sudo mkfs.ext4 /dev/sdb', 'ask'],
+    ['cat > n.md <<EOF\ngit reset --hard\nEOF', null], ['bash <<EOF\ngit reset --hard\nEOF', 'ask'],
+    ['( git reset --hard )', 'ask'], ['(git reset --hard)', 'ask'], ['{ git clean -fd; }', 'ask'], ['! git clean -fd', 'ask'],
+    ['if true; then git reset --hard; fi', 'ask'], ['for f in a b; do git reset --hard; done', 'ask'],
+    ['echo $(git reset --hard)', 'ask'], ['x=`git clean -fdx`', 'ask'],
+    ['sudo -u root rm -rf /', 'ask'], ['nice -n 5 git reset --hard', 'ask'], ['ionice -c3 nice -n19 timeout 60 rm -rf /', 'ask'],
+    ['timeout 30 git clean -fdx', 'ask'], ['stdbuf -oL git reset --hard', 'ask'],
+  ];
+  for (const [cmd, esperado] of casos) assert.equal(evaluar(cmd, ctx(), '/w/proyecto').decision, esperado, cmd);
+});
+
+test('rm -rf: la raíz, el HOME, el proyecto y su .git, también entre comillas, con comodín o tras un cd', () => {
+  for (const cmd of ['rm -rf "$HOME"', 'rm -rf "${HOME}"', 'rm -rf ~/*', 'rm -rf /*', 'rm -rf ./.git', 'rm -rf /w/proyecto',
+    'cd /w/proyecto/src && rm -rf ../', 'cd /w/proyecto && rm -rf ..', `rm -rf ${os.homedir()}`])
+    assert.equal(evaluar(cmd, ctx(), '/w/proyecto/src').decision, 'ask', cmd);
+  for (const cmd of ['rm -rf node_modules dist', 'rm -rf "$HOME/.cache/x"', 'rm -r .git', 'cd /tmp/x && rm -rf ./build'])
+    assert.equal(evaluar(cmd, ctx(), '/w/proyecto').decision, null, cmd);
+});
+
+test('git: restore --staged, clean -n y borrar ramas de PR pasan; borrar main o una etiqueta y commit -n preguntan', () => {
+  for (const cmd of ['git restore --staged .', 'git clean -n web/', 'git clean -nf', 'git push origin --delete feat/vieja',
+    'git branch -d x', 'git commit-tree HEAD^{tree} -m "x"'])
+    assert.equal(decision(cmd), null, cmd);
+  for (const cmd of ['git restore --staged --worktree .', 'git push origin --delete main', 'git push origin :main',
+    'git push origin :refs/tags/v1', 'git commit -n -m "✨ feat: x"', 'git branch -d -f x', 'git push --mirror'])
+    assert.equal(decision(cmd), 'ask', cmd);
+});
+
+test('gitmoji: el mensaje se lee por palabras (un ; entre comillas no lo corta) y el heredoc de $(cat) no se ejecuta', () => {
+  assert.equal(decision('git commit -m "fix: a; b"'), 'deny');
+  assert.equal(decision('git commit -am "fix: a"'), 'deny');
+  assert.equal(decision('git commit --message="fix: a"'), 'deny');
+  assert.equal(decision('git commit -m "✨ feat: a; b"'), null);
+  assert.equal(decision('git commit -m "$(cat <<\'EOF\'\n✨ feat: x\n\ncuerpo con git reset --hard\nEOF\n)"'), null);
+});
+
+test('fuera de un repo (o si git no responde) el push forzado no pregunta: falla abierta', () => {
+  assert.equal(decision('git push -f', ctx({ actual: null, esRepo: false })), null);
+  assert.equal(evaluar('git push --force origin main', contextoGit, null).decision, null, 'cwd desconocido');
+});
+
+test('ordenes(): cwd por orden con cd y git -C, sustituciones y envoltorios pelados', () => {
+  const o = ordenes('cd /a && git -C b status; cd c && ls $(pwd)', '/r');
+  assert.deepEqual(o.map((x) => [x.argv[0], x.cwd]), [['pwd', '/r'], ['git', '/a'], ['ls', '/a/c']]);
+  assert.deepEqual(ordenes('sudo -u x env A=1 nice -n 3 git status', '/r')[0].argv, ['git', 'status']);
+  assert.equal(ordenes('cd "$X" && ls', '/r')[0].cwd, null, 'un cd que no se puede leer deja el cwd desconocido');
+});
+
+test('credenciales: git add antes del commit cuenta, en el repo de cada orden (cd y git -C)', () => {
+  const { d } = repo();
+  fs.mkdirSync(path.join(d, 'web'));
+  fs.writeFileSync(path.join(d, 'web', '.env'), 'X=1\n');
+  fs.writeFileSync(path.join(d, 'web', 'a.js'), 'x\n');
+  const fuera = os.tmpdir();
+  for (const cmd of ['git add -A && git commit -m "✨ feat: x"', 'git add . && git commit -m "✨ feat: x"',
+    'git add web && git commit -m "✨ feat: x"', `cd ${d} && git add -A && git commit -m "✨ feat: x"`,
+    `git -C ${d} add -A && git -C ${d} commit -m "✨ feat: x"`]) {
+    const cwd = cmd.startsWith('git add') ? d : fuera;
+    const r = evaluar(cmd, contextoGit, cwd);
+    assert.equal(r.decision, 'ask', cmd);
+    assert.match(r.motivo, /web\/\.env/, cmd);
+  }
+  for (const cmd of ['git add web/a.js && git commit -m "✨ feat: x"', 'git add -u && git commit -m "✨ feat: x"', 'git add -A'])
+    assert.equal(evaluar(cmd, contextoGit, d).decision, null, cmd);
+  fs.writeFileSync(path.join(d, '.gitignore'), '.env\n');
+  assert.equal(evaluar('git add -A && git commit -m "✨ feat: x"', contextoGit, d).decision, null, '.gitignore manda');
+});
+
+test('Revert "<asunto con gitmoji>" vale como commit y como título; la sugerencia de un revert es ⏪️', () => {
+  assert.equal(decision('git commit -m \'Revert "✨ feat: x"\''), null);
+  assert.equal(decision('git commit -m \'Revert "feat: x"\''), 'deny');
+  assert.equal(problemaDelTitulo('Revert "🐛 fix: y"', 'User'), null);
+  assert.deepEqual(conGitmoji('revert: x'), ['⏪️ revert: x', 'revert: ⏪️ x']);
+  assert.match(problemaDelTitulo('Revert "fix: y"', 'User'), /«⏪️ Revert "fix: y"»/);
+});
+
+test('modo entrada: reintenta un 5xx, no un 4xx, y acepta justo 3000 ficheros pero no más', async () => {
+  const falsa = (respuestas) => {
+    const llamadas = [];
+    return { llamadas, fetchImpl: async (url) => { llamadas.push(url); const r = respuestas(url, llamadas.length); return { ok: r.status === 200, status: r.status, json: async () => r.body }; } };
+  };
+  const sinEspera = async () => {};
+  const pagina = (n, nombres = []) => Array.from({ length: n }, (_, i) => ({ status: 'added', filename: nombres[i] ?? `f${i}.js` }));
+  let f = falsa((url, n) => (n === 1 ? { status: 502 } : url.endsWith('/pulls/7') ? { status: 200, body: { changed_files: 1 } } : { status: 200, body: pagina(1, ['.env']) }));
+  assert.deepEqual(await entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl: f.fetchImpl, esperar: sinEspera }), [
+    '.env: nombre de credencial (.env, .pem, .key o secrets/); si es un ejemplo, usa .env.example']);
+  assert.equal(f.llamadas.length, 3, 'un 502 y luego las dos llamadas');
+  f = falsa(() => ({ status: 404 }));
+  await assert.rejects(entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl: f.fetchImpl, esperar: sinEspera }), /404/);
+  assert.equal(f.llamadas.length, 1);
+  f = falsa((url) => (url.endsWith('/pulls/7') ? { status: 200, body: { changed_files: 3000 } } : { status: 200, body: pagina(100) }));
+  assert.deepEqual(await entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl: f.fetchImpl, esperar: sinEspera }), []);
+  assert.equal(f.llamadas.length, 31);
+  f = falsa(() => ({ status: 200, body: { changed_files: 3001 } }));
+  await assert.rejects(entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl: f.fetchImpl, esperar: sinEspera }), /3001 ficheros/);
+});
+
+test('.codex/hooks.json: fuera de un repo o sin la guarda no falla (falla abierta)', () => {
+  const hooks = JSON.parse(fs.readFileSync(path.join(path.dirname(SCRIPT), '..', '.codex', 'hooks.json'), 'utf8'));
+  const orden = hooks.hooks.PreToolUse[0].hooks[0].command;
+  const fuera = fs.mkdtempSync(path.join(os.tmpdir(), 'guarda-fuera-'));
+  dirs.push(fuera);
+  const r = spawnSync('sh', ['-c', orden], { cwd: fuera, input: '{"tool_name":"Bash","tool_input":{"command":"git reset --hard"}}', encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout, '');
 });

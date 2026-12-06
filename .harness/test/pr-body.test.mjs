@@ -149,5 +149,10 @@ test('recuperación excepcional: opcional, pero si se declara exige sus cinco ca
   assert.deepEqual(revisar(base + completa.replace('superada, run 42', 'pendiente')),
     ['«Resultado» de la recuperación debe empezar por «superada» o «bloqueada»']);
   assert.deepEqual(revisar(base + completa.replace('superada, run 42', 'Bloqueada: nuevo hallazgo')), []);
-  assert.deepEqual(revisar(base + '<!--\n## Recuperación excepcional\n-->\n'), [], 'un comentario HTML no la declara');
+  assert.deepEqual(revisar(base + '<!--\n## Recuperación excepcional\n-->\n'), [], 'un comentario HTML no la declara');  assert.deepEqual(revisar(base + completa.replace('Resultado: superada, run 42', '**Resultado:** **superada**, run 42')), [], 'con énfasis');
+  assert.deepEqual(revisar(base + completa.replace('superada, run 42', 'superada | bloqueada (y por qué)')),
+    ['«Resultado» de la recuperación debe empezar por «superada» o «bloqueada»'], 'la línea de la plantilla sin elegir');
+  const plantilla = '## Recuperación excepcional\n\n- Autorizada por: …\n- Motivo: …\n- Alcance: ...\n- Prueba del bloqueante: <enlace>\n'
+    + '- Resultado: superada\n';
+  assert.deepEqual(revisar(base + plantilla).length, 4, 'los valores de relleno no cuentan');
 });

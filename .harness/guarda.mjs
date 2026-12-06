@@ -9,10 +9,10 @@
 //
 // Qué hace (absorbe danger-guard y gitmoji-guard de rsc-harness v4.2.3, nivel «technical»):
 //   - Pide confirmación ante lo que destruye trabajo o historia compartida sin vuelta atrás (la lista FOR_EVERYONE de
-//     rsc): push forzado (también con lease) a la rama por defecto o a etiquetas, reset --hard, clean -f, checkout -- . /
+//     rsc): push forzado (también con lease) o borrado de la rama por defecto o de etiquetas, reset --hard, clean -f, checkout -- . /
 //     restore ., --no-verify, branch -D, dd sobre /dev, mkfs y rm -rf de la raíz, el HOME, el proyecto o .git.
 //     Adaptación nuestra: el push forzado a una rama de PR no pregunta, porque el rebase de un PR es el flujo normal.
-//   - Pide confirmación antes de un commit o un push que lleve ficheros con nombre de credencial (.env, .env.*, *.pem,
+//   - Pide confirmación antes de un commit (también tras un `git add` en la misma orden) o un push que lleve ficheros con nombre de credencial (.env, .env.*, *.pem,
 //     *.key, secrets/), salvo .env.example/.sample/.template/.simulado. rsc no lo hace en nivel técnico; aquí sí.
 //   - Exige gitmoji en los `git commit -m` que puede leer (`✨ feat(x): …` o `feat(x): ✨ …`); si no, lo deniega con la
 //     forma de corregirlo, con el gitmoji de su tipo (fix → 🐛, docs → 📝…). Igual con el título de `gh pr create|edit
@@ -22,6 +22,8 @@
 
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import * as SH from './shell-unwrap.mjs';
 import { commitMessages, hasGitmoji } from './gitmoji.mjs';
@@ -53,123 +55,338 @@ export function contextoGit(cwd) {
       .replace(/^[^/]+\//, ''),
     ramaActual: () => salida(['symbolic-ref', '--quiet', '--short', 'HEAD']),
     esEtiqueta: (nombre) => git(['show-ref', '--verify', '--quiet', `refs/tags/${nombre}`]).status === 0,
+    raiz: () => salida(['rev-parse', '--show-toplevel']),
     git,
   };
 }
 
-// --- Qué ejecuta de verdad la orden (de danger-guard de rsc) ----------------------------------------------------------
-const WRAPPERS = /^(sudo|doas|env|command|time|nohup|xargs)$/i;
-const SHELLS = /^(bash|sh|zsh|dash|ksh)$/i;
+// --- Qué ejecuta de verdad la orden --------------------------------------------------------------------------------
+// No es un intérprete de shell: separa la orden donde la shell ejecutaría una cosa tras otra (nunca dentro de comillas),
+// quita los envoltorios (`sudo -u x`, `env`, `nice -n 5`, `timeout 30`, `( … )`, `if … then`), desenvuelve `bash -c`,
+// `eval`, `$( … )`, las comillas invertidas y el heredoc que se le da a una shell, y sigue los `cd` y `git -C` para saber
+// en qué repo corre cada orden. Las reglas miran las palabras de cada orden, nunca el texto: lo que va entre comillas
+// como argumento (un mensaje de commit, un grep) no se ejecuta.
+const ASIGNACION = /^[A-Za-z_]\w*=/;
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
+const PALABRAS_DE_CONTROL = new Set(['(', '{', '!', 'if', 'then', 'do', 'else', 'elif', 'while', 'until', 'time', '((']);
+// Envoltorio → sus opciones que llevan valor aparte. `timeout` lleva además la duración antes de la orden.
+const ENVOLTORIOS = {
+  sudo: new Set(['-u', '-g', '-C', '-h', '-p', '-U', '-r', '-t', '-D']), doas: new Set(['-u', '-C']),
+  env: new Set(['-u', '--unset', '-C', '--chdir', '-S', '--split-string']), command: new Set(), exec: new Set(['-a']),
+  nohup: new Set(), nice: new Set(['-n', '--adjustment']), ionice: new Set(['-c', '-n', '-t', '--class', '--classdata']),
+  timeout: new Set(['-s', '--signal', '-k', '--kill-after']), stdbuf: new Set(['-i', '-o', '-e']), time: new Set(['-f', '-o']),
+  xargs: new Set(['-I', '-n', '-L', '-P', '-d', '-E', '-s', '-a']), chrt: new Set(), taskset: new Set(),
+};
+const PROFUNDIDAD = 8;
+const nombre = (w) => String(w ?? '').replace(/^.*\//, '');
+const home = () => process.env.HOME || os.homedir();
 
-function ejecuta(segmento, bin) {
-  const tokens = segmento.trim().split(/\s+/).filter(Boolean);
-  let i = 0;
-  while (i < tokens.length) {
-    const limpio = tokens[i].replace(/^['"]/, '');
-    if (WRAPPERS.test(limpio) || /^[A-Za-z_][A-Za-z0-9_]*=/.test(limpio)) { i += 1; continue; }
-    if (SHELLS.test(limpio)) {
-      i += 1;
-      while (i < tokens.length && /^-/.test(tokens[i])) i += 1;
+/** Heredocs: el cuerpo es texto que se escribe, salvo que se lo den a una shell (`bash <<EOF`), y entonces es orden. */
+function heredocs(cmd) {
+  const ejecutados = [];
+  const resto = cmd.replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)/g, (todo, _q, _d, linea, cuerpo, pos) => {
+    const dueño = SH.segments(cmd.slice(0, pos).split('\n').pop()).pop() ?? '';
+    const argv = pelar(SH.words(dueño).map((w) => w.text));
+    if (argv && SHELLS.has(nombre(argv[0])) && !argv.slice(1).some((a) => /^-[A-Za-z]*c/.test(a))) ejecutados.push(cuerpo);
+    return linea;
+  });
+  return { resto, ejecutados };
+}
+
+/** `$( … )` y `` ` … ` `` fuera de comillas simples: su contenido se ejecuta. Devuelve la orden sin ellos y su contenido. */
+function sustituciones(cmd) {
+  const dentro = [];
+  let resto = '';
+  let simple = false;
+  for (let i = 0; i < cmd.length; i++) {
+    const c = cmd[i];
+    if (simple) { resto += c; if (c === "'") simple = false; continue; }
+    if (c === '\\') { resto += c + (cmd[i + 1] ?? ''); i++; continue; }
+    if (c === "'" && !comillasDobles(resto)) { simple = true; resto += c; continue; }
+    if (c === '$' && cmd[i + 1] === '(' && cmd[i + 2] !== '(') {
+      let nivel = 1; let j = i + 2; let q = null;
+      for (; j < cmd.length && nivel; j++) {
+        const d = cmd[j];
+        if (q) { if (d === q) q = null; else if (d === '\\' && q === '"') j++; continue; }
+        if (d === '"' || d === "'") q = d; else if (d === '(') nivel++; else if (d === ')') nivel--;
+      }
+      dentro.push(cmd.slice(i + 2, j - 1));
+      resto += '__SUSTITUCION__';
+      i = j - 1;
       continue;
     }
-    return limpio === bin || limpio.endsWith(`/${bin}`);
+    if (c === '`') {
+      const fin = cmd.indexOf('`', i + 1);
+      if (fin > i) { dentro.push(cmd.slice(i + 1, fin)); resto += '__SUSTITUCION__'; i = fin; continue; }
+    }
+    resto += c;
   }
-  return false;
+  return { resto, dentro };
+}
+function comillasDobles(texto) {
+  let q = null;
+  for (let i = 0; i < texto.length; i++) {
+    const c = texto[i];
+    if (q) { if (c === '\\' && q === '"') i++; else if (c === q) q = null; continue; }
+    if (c === '"' || c === "'") q = c; else if (c === '\\') i++;
+  }
+  return q === '"';
 }
 
-function segmentos(cmd) {
-  let desenvueltos = [];
-  try { desenvueltos = SH.expand(cmd); } catch { desenvueltos = []; }
-  return [...new Set([...cmd.split(/\|\||&&|[|;&\n]/), ...desenvueltos].map((s) => s.trim()).filter(Boolean))];
+/** Quita palabras de control, asignaciones y envoltorios; null si no ejecuta nada (o es `command -v`). */
+function pelar(palabras) {
+  const w = [...palabras];
+  let i = 0;
+  while (i < w.length) {
+    const t = w[i];
+    if (PALABRAS_DE_CONTROL.has(t)) { i++; continue; }
+    if (/^[({]./.test(t)) { w[i] = t.slice(1); continue; }
+    if (ASIGNACION.test(t)) { i++; continue; }
+    const b = nombre(t);
+    if (b === 'command' && /^-[vV]$/.test(w[i + 1] ?? '')) return null;
+    if (Object.hasOwn(ENVOLTORIOS, b)) {
+      i++;
+      while (i < w.length && w[i].startsWith('-') && w[i] !== '-') {
+        const o = w[i];
+        i += ENVOLTORIOS[b].has(o) ? 2 : 1;
+        if (o === '--') break;
+      }
+      if (b === 'timeout' && i < w.length) i++;
+      continue;
+    }
+    break;
+  }
+  const argv = w.slice(i);
+  while (argv.length && /^[)}]+;?$/.test(argv.at(-1))) argv.pop();
+  if (argv.length) argv[argv.length - 1] = argv.at(-1).replace(/\)+$/, (m) => (argv.at(-1).includes('(') ? m : ''));
+  return argv.length && argv[0] ? argv : null;
 }
 
-// `git` con opciones globales delante del subcomando (`git -C . reset`, `git -c k=v push`).
-const GIT = String.raw`\bgit\s+(?:(?:-[Cc]\s+\S+|--\S+)\s+)*`;
-const GIT_PUSH = String.raw`${GIT}push\b`;
-
-function rmRecursivoForzado(cmd) {
-  if (!/\brm\b/.test(cmd)) return false;
-  return segmentos(cmd).some((s) => {
-    if (!ejecuta(s, 'rm')) return false;
-    const flags = s.split(/\s+/).filter((t) => /^--?[A-Za-z]/.test(t));
-    return flags.some((f) => /^--recursive$/i.test(f) || /^-[A-Za-z]*r/i.test(f))
-      && flags.some((f) => /^--force$/i.test(f) || /^-[A-Za-z]*f/i.test(f));
-  });
+/** Cada orden que la shell ejecutaría, con sus palabras (`argv`) y el directorio en que corre (`cwd`, null si no se sabe). */
+export function ordenes(cmd, cwd = process.cwd(), profundidad = 0) {
+  const salida = [];
+  if (profundidad > PROFUNDIDAD) return salida;
+  const { resto: sinHeredocs, ejecutados } = heredocs(String(cmd ?? ''));
+  const { resto, dentro } = sustituciones(sinHeredocs);
+  for (const s of dentro) salida.push(...ordenes(s, cwd, profundidad + 1));
+  let dir = cwd;
+  for (const segmento of SH.segments(resto)) {
+    let argv;
+    try { argv = pelar(SH.words(segmento).map((w) => w.text)); } catch { argv = null; }
+    if (!argv) continue;
+    const b = nombre(argv[0]);
+    if (b === 'eval') { salida.push(...ordenes(argv.slice(1).join(' '), dir, profundidad + 1)); continue; }
+    if (SHELLS.has(b)) {
+      const k = argv.findIndex((a, j) => j > 0 && /^-[A-Za-z]*c[A-Za-z]*$/.test(a));
+      if (k > 0 && argv[k + 1] !== undefined) { salida.push(...ordenes(argv[k + 1], dir, profundidad + 1)); continue; }
+    }
+    if (b === 'cd') {
+      const destino = argv.slice(1).find((a) => !/^-[LPe@]$/.test(a) && a !== '--');
+      dir = destino === undefined ? home() : resolverRuta(dir, destino);
+      continue;
+    }
+    if (b === 'pushd' && argv[1]) { dir = resolverRuta(dir, argv[1]); continue; }
+    salida.push({ argv, cwd: dir });
+  }
+  for (const c of ejecutados) salida.push(...ordenes(c, dir, profundidad + 1));
+  return salida;
 }
+
+/** Ruta absoluta de `ruta` desde `dir`; null si depende de algo que no se puede leer (`$VAR`, comodines, `-`). */
+function resolverRuta(dir, ruta) {
+  if (typeof ruta !== 'string' || /[$`*?[]/.test(ruta) || ruta === '-') return null;
+  const r = ruta.replace(/^~(?=\/|$)/, home());
+  if (path.isAbsolute(r)) return path.resolve(r);
+  return dir ? path.resolve(dir, r) : null;
+}
+
+/** `git [-C dir] [-c k=v] <sub> args…` → {sub, args, cwd}; null si la orden no es git. */
+function gitDe({ argv, cwd }) {
+  if (nombre(argv[0]) !== 'git') return null;
+  let i = 1;
+  let dir = cwd;
+  while (i < argv.length && argv[i].startsWith('-')) {
+    const o = argv[i];
+    if (o === '-C') { dir = resolverRuta(dir, argv[i + 1]); i += 2; continue; }
+    if (['-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env'].includes(o)) { i += 2; continue; }
+    i++;
+  }
+  return { sub: argv[i], args: argv.slice(i + 1), cwd: dir };
+}
+
+const cortas = (args) => args.filter((a) => /^-[A-Za-z]/.test(a));
+const tieneCorta = (args, letra) => cortas(args).some((a) => a.slice(1).includes(letra));
+
+/** Contexto para un directorio: el de git para un cwd conocido; sin repo (todo responde «no sé») si no se sabe. */
+function fabricaDeContexto(ctxDe) {
+  if (ctxDe?.[FABRICA]) return ctxDe;
+  const cache = new Map();
+  const fabrica = typeof ctxDe !== 'function' ? () => ctxDe : (dir) => {
+    if (!dir) return CONTEXTO_NULO;
+    if (!cache.has(dir)) cache.set(dir, ctxDe(dir));
+    return cache.get(dir);
+  };
+  fabrica[FABRICA] = true;
+  return fabrica;
+}
+const FABRICA = Symbol('fábrica de contextos');
+const CONTEXTO_NULO = {
+  esRepo: () => false, ramaPorDefecto: () => 'main', ramaActual: () => null, esEtiqueta: () => false, raiz: () => null,
+  git: () => ({ status: 1, stdout: '' }),
+};
 
 const OPCIONES_CON_VALOR = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
 
-/** Destinos de un `git push` forzado que reescriben historia compartida (vacío si solo toca ramas de PR). */
-export function destinosProtegidos(segmento, ctx) {
-  const palabras = (() => { try { return SH.words(segmento).map((w) => w.text); } catch { return segmento.split(/\s+/); } })();
-  const i = palabras.findIndex((w) => w === 'push');
-  if (i < 0) return [];
+/**
+ * Destinos de un `git push` que reescriben o borran historia compartida: forzado (también con lease o `+refspec`) o
+ * borrado (`--delete`, `:rama`) de la rama por defecto, main, master o etiquetas. Vacío si solo toca ramas de PR, y
+ * también fuera de un repo (falla abierta). Acepta las palabras tras `push` o el texto de la orden.
+ */
+export function destinosProtegidos(orden, ctx) {
+  let args = orden;
+  if (typeof orden === 'string') {
+    const g = ordenes(orden, null).map(gitDe).find((x) => x?.sub === 'push');
+    if (!g) return [];
+    args = g.args;
+  }
+  if (!ctx.esRepo()) return [];
   const opciones = [];
   const posicionales = [];
-  for (let j = i + 1; j < palabras.length; j++) {
-    const w = palabras[j];
+  for (let j = 0; j < args.length; j++) {
+    const w = args[j];
     if (OPCIONES_CON_VALOR.has(w)) { j++; continue; }
+    if (w === '--') { posicionales.push(...args.slice(j + 1)); break; }
     if (w.startsWith('-')) opciones.push(w); else posicionales.push(w);
   }
   const refspecs = posicionales.slice(1);
-  const forzado = opciones.some((o) => /^(--force|-f|--force-with-lease(=.*)?|--force-if-includes)$/.test(o) || /^-[a-z]*f/.test(o))
+  const borra = opciones.some((o) => o === '--delete' || o === '-d');
+  const forzado = opciones.some((o) => /^(--force|--force-with-lease(=.*)?|--force-if-includes)$/.test(o) || /^-[A-Za-z]*f/.test(o))
     || refspecs.some((r) => r.startsWith('+'));
-  if (!forzado) return [];
-  if (opciones.some((o) => ['--all', '--mirror', '--tags', '--branches'].includes(o))) return ['todas las ramas o etiquetas'];
+  if (opciones.includes('--mirror')) return ['todas las ramas y etiquetas (--mirror)'];
+  if (forzado && opciones.some((o) => ['--all', '--tags', '--branches'].includes(o))) return ['todas las ramas o etiquetas'];
   const porDefecto = ctx.ramaPorDefecto();
   const protegido = (rama) => rama === porDefecto || rama === 'main' || rama === 'master';
   if (refspecs.length === 0) {
+    if (!forzado) return [];
     const actual = ctx.ramaActual();
     return actual && !protegido(actual) ? [] : [actual || 'HEAD separado'];
   }
   const salida = [];
   for (const spec of refspecs) {
+    const esBorrado = borra || spec.startsWith(':');
+    if (!forzado && !esBorrado) continue;
     const destino = (spec.includes(':') ? spec.slice(spec.indexOf(':') + 1) : spec).replace(/^\+/, '');
     if (!destino) continue;
     const corto = destino.replace(/^refs\/heads\//, '');
-    if (destino.startsWith('refs/tags/') || ctx.esEtiqueta(corto)) salida.push(`la etiqueta ${corto}`);
+    if (destino.startsWith('refs/tags/') || ctx.esEtiqueta(corto)) salida.push(`la etiqueta ${corto.replace(/^refs\/tags\//, '')}`);
     else if (corto === 'HEAD' ? protegido(ctx.ramaActual() || '') : protegido(corto)) salida.push(`la rama ${corto}`);
   }
   return salida;
 }
 
-/** Reglas de peligro (lista FOR_EVERYONE de rsc) con la adaptación del push. Devuelve [{id, motivo}]. */
-export function reglasDePeligro(cmd, ctx) {
-  const git = (re) => segmentos(cmd).filter((s) => ejecuta(s, 'git') && re.test(s));
-  const hallazgos = [];
-  const push = git(new RegExp(String.raw`${GIT_PUSH}[^|;&]*(--force|\s-[a-z]*f\b|\s\+[^\s+])`, 'i'));
-  const destinos = [...new Set(push.flatMap((s) => destinosProtegidos(s, ctx)))];
-  {
-    if (destinos.length) hallazgos.push({ id: 'git-push-force', motivo: `hace un push forzado a ${destinos.join(', ')} y reescribe historia compartida` });
+// Destinos de `rm -rf` que borran la raíz, el HOME, el proyecto o su historia (como se escriben, sin resolver).
+const RM_LITERALES = new Set(['/', '/*', '/.', '//', '~', '~/', '~/*', '$HOME', '${HOME}', '$HOME/', '${HOME}/', '$HOME/*',
+  '${HOME}/*', '.', './', './*', '..', '../', '../*', '*', '.*', '.git', '.git/', './.git', './.git/']);
+
+function rmPeligroso({ argv, cwd }, ctx) {
+  if (nombre(argv[0]) !== 'rm') return false;
+  const opciones = [];
+  const destinos = [];
+  for (let i = 1; i < argv.length; i++) {
+    if (argv[i] === '--') { destinos.push(...argv.slice(i + 1)); break; }
+    (argv[i].startsWith('-') && argv[i] !== '-' ? opciones : destinos).push(argv[i]);
   }
-  const reglas = [
-    ['git-reset-hard', new RegExp(String.raw`${GIT}reset\b[^|;&]*--hard\b`, 'i'), 'tira el trabajo sin commit, y commits si retrocede, sin vuelta atrás (git reset --hard)'],
-    ['git-clean', new RegExp(String.raw`${GIT}clean\b[^|;&]*-[a-z]*f`, 'i'), 'borra para siempre los ficheros sin seguimiento (git clean -f)'],
-    ['git-discard', new RegExp(String.raw`${GIT}(checkout\s+(--\s+)?\.|restore\s+(--(staged|worktree)\s+)*\.)(\s|$|[|;&])`, 'i'), 'descarta todos los cambios sin commit del árbol (git checkout -- . / git restore .)'],
-    ['git-no-verify', new RegExp(String.raw`${GIT}(commit|push|merge|rebase|am|cherry-pick)\b.*\s--no-verify\b`, 'i'), 'se salta los hooks de git del proyecto (--no-verify)'],
-    ['git-branch-D', new RegExp(String.raw`${GIT}branch\b[^|;&]*\s-D\b`), 'borra a la fuerza una rama aunque su trabajo no esté fusionado (git branch -D)'],
-  ];
-  for (const [id, re, motivo] of reglas) if (git(re).length) hallazgos.push({ id, motivo });
-  if (/\bdd\b[^|;&]*\bof=\/dev\//i.test(cmd)) hallazgos.push({ id: 'dd-disk', motivo: 'sobrescribe un disco entero (dd of=/dev/…)' });
-  if (/\bmkfs(\.\w+)?\b/i.test(cmd)) hallazgos.push({ id: 'mkfs', motivo: 'formatea un sistema de ficheros (mkfs)' });
-  if (rmRecursivoForzado(cmd) && /\brm\b[^|;&]*\s(\/|~\/?|\$HOME\/?|\.\/?|\.\.\/?|\*|\.git\/?)(\s|$|[|;&])/.test(cmd)) {
-    hallazgos.push({ id: 'rm-rf-root', motivo: 'borra de forma recursiva el proyecto, el HOME o la raíz' });
-  }
-  return hallazgos;
+  const recursivo = opciones.some((o) => o === '--recursive' || (/^-[A-Za-z]/.test(o) && /[rR]/.test(o.slice(1))));
+  const forzado = opciones.some((o) => o === '--force' || (/^-[A-Za-z]/.test(o) && o.slice(1).includes('f')));
+  if (!recursivo || !forzado) return false;
+  const raiz = ctx.raiz?.() ?? null;
+  return destinos.some((d) => {
+    if (RM_LITERALES.has(d)) return true;
+    const abs = resolverRuta(cwd, d)?.replace(/\/+$/, '') || (resolverRuta(cwd, d) === '/' ? '/' : null);
+    if (!abs) return false;
+    return abs === '/' || abs === '' || abs === home().replace(/\/+$/, '') || (raiz && (abs === raiz || abs === `${raiz}/.git`));
+  });
 }
 
-/** Ficheros con nombre de credencial que un `git commit` o `git push` de la orden llevaría (de danger-guard v4.2.3). */
-export function credencialesQueSeEntregan(cmd, ctx) {
-  if (!/\bgit\b/.test(cmd) || !/\b(?:commit|push)\b/.test(cmd) || !ctx.esRepo()) return [];
+/** Reglas de peligro (lista FOR_EVERYONE de rsc) con la adaptación del push. Devuelve [{id, motivo}], cada id una vez. */
+export function reglasDePeligro(cmd, ctxDe, cwd = null) {
+  const contexto = fabricaDeContexto(ctxDe);
+  const hallazgos = new Map();
+  const anota = (id, motivo) => { if (!hallazgos.has(id)) hallazgos.set(id, motivo); };
+  const destinos = new Set();
+  for (const o of ordenes(cmd, cwd)) {
+    const b = nombre(o.argv[0]);
+    if (b === 'dd' && o.argv.some((a) => /^of=\/dev\//.test(a))) anota('dd-disk', 'sobrescribe un disco entero (dd of=/dev/…)');
+    if (/^mkfs(\.\w+)?$/.test(b)) anota('mkfs', 'formatea un sistema de ficheros (mkfs)');
+    if (rmPeligroso(o, contexto(o.cwd))) anota('rm-rf-root', 'borra de forma recursiva el proyecto, su .git, el HOME o la raíz');
+    const g = gitDe(o);
+    if (!g) continue;
+    const { sub, args } = g;
+    const posicionales = args.filter((a) => !a.startsWith('-'));
+    if (sub === 'push') for (const d of destinosProtegidos(args, contexto(g.cwd))) destinos.add(d);
+    if (sub === 'reset' && args.includes('--hard')) anota('git-reset-hard', 'tira el trabajo sin commit, y commits si retrocede, sin vuelta atrás (git reset --hard)');
+    if (sub === 'clean' && (args.includes('--force') || tieneCorta(args, 'f')) && !(args.includes('--dry-run') || tieneCorta(args, 'n'))) {
+      anota('git-clean', 'borra para siempre los ficheros sin seguimiento (git clean -f)');
+    }
+    const todo = posicionales.some((a) => ['.', './', ':/', '*'].includes(a));
+    const soloIndice = (args.includes('--staged') || tieneCorta(args, 'S')) && !(args.includes('--worktree') || tieneCorta(args, 'W'));
+    if ((sub === 'checkout' && todo) || (sub === 'restore' && todo && !soloIndice)) {
+      anota('git-discard', 'descarta todos los cambios sin commit del árbol (git checkout -- . / git restore .)');
+    }
+    if (['commit', 'push', 'merge', 'rebase', 'am', 'cherry-pick', 'pull'].includes(sub)
+      && (args.includes('--no-verify') || (sub === 'commit' && args.includes('-n')))) {
+      anota('git-no-verify', 'se salta los hooks de git del proyecto (--no-verify)');
+    }
+    if (sub === 'branch' && (cortas(args).some((a) => a.includes('D'))
+      || ((args.includes('--delete') || tieneCorta(args, 'd')) && (args.includes('--force') || tieneCorta(args, 'f'))))) {
+      anota('git-branch-D', 'borra a la fuerza una rama aunque su trabajo no esté fusionado (git branch -D)');
+    }
+  }
+  const salida = [];
+  if (destinos.size) salida.push({ id: 'git-push-force', motivo: `hace un push forzado o un borrado en ${[...destinos].join(', ')} y reescribe historia compartida` });
+  for (const [id, motivo] of hallazgos) salida.push({ id, motivo });
+  return salida;
+}
+
+/** Entradas de `git status --porcelain -z` (sin renombres) → rutas que no son borrados. */
+function rutasDeEstado(salida, soloSeguidos) {
+  return String(salida || '').split('\0').filter(Boolean)
+    .filter((e) => !/^( D|D |DD)/.test(e) && !(soloSeguidos && e.startsWith('??'))).map((e) => e.slice(3));
+}
+
+/**
+ * Ficheros con nombre de credencial que un `git commit` o `git push` de la orden llevaría (de danger-guard v4.2.3), en el
+ * repo de cada orden. Un `git add` anterior en la misma orden cuenta: lo que añade aún no está en el índice cuando la
+ * guarda mira, así que se mira el árbol (`git status`, que respeta .gitignore).
+ */
+export function credencialesQueSeEntregan(cmd, ctxDe, cwd = null) {
+  if (!/\bgit\b/.test(cmd) || !/\b(?:commit|push)\b/.test(cmd)) return [];
+  const contexto = fabricaDeContexto(ctxDe);
   const encontrados = new Set();
-  for (const segmento of (() => { try { return SH.expand(cmd); } catch { return []; } })().concat(cmd.split(/&&|\|\||[;\n]/))) {
-    if (!ejecuta(segmento, 'git')) continue;
-    let palabras;
-    try { palabras = SH.words(segmento).map((w) => w.text); } catch { continue; }
-    const k = palabras.findIndex((w) => w === 'commit' || w === 'push');
-    if (k < 0) continue;
-    const [accion, ...args] = palabras.slice(k);
-    if (accion === 'commit') {
+  const añadidos = new Set();
+  const vistos = new Set();
+  for (const o of ordenes(cmd, cwd)) {
+    const g = gitDe(o);
+    if (!g || !['add', 'commit', 'push'].includes(g.sub)) continue;
+    const ctx = contexto(g.cwd);
+    if (!ctx.esRepo()) continue;
+    const args = g.args;
+    if (g.sub === 'add') {
+      if (args.includes('--dry-run') || args.includes('-n')) continue;
+      const rutas = [];
+      for (let i = 0; i < args.length; i++) {
+        if (args[i] === '--') { rutas.push(...args.slice(i + 1)); break; }
+        if (args[i] === '--chmod' || args[i] === '--pathspec-from-file') { i++; continue; }
+        if (!args[i].startsWith('-')) rutas.push(args[i]);
+      }
+      const todo = args.some((a) => ['-A', '--all', '-u', '--update'].includes(a));
+      if (!rutas.length && !todo) continue;
+      const r = ctx.git(['-c', 'status.renames=false', 'status', '--porcelain', '-z', '-uall', '--', ...(rutas.length ? rutas : [':/'])]);
+      if (r.status === 0) for (const p of rutasDeEstado(r.stdout, args.includes('-u') || args.includes('--update'))) if (esNombreDeCredencial(p)) añadidos.add(p);
+      continue;
+    }
+    if (g.sub === 'commit') {
+      for (const p of añadidos) encontrados.add(p);
       const seleccion = [];
       const rutas = [];
       for (let i = 0; i < args.length; i++) {
@@ -189,6 +406,8 @@ export function credencialesQueSeEntregan(cmd, ctx) {
       }
     } else {
       if (args.some((a) => ['--delete', '-d', '--dry-run', '-n'].includes(a))) continue;
+      if (vistos.has(g.cwd)) continue; // la historia sin publicar es la misma para cada push del mismo repo
+      vistos.add(g.cwd);
       const r = ctx.git(['log', '--format=', '--name-only', '-m', '--full-history', '--no-renames', '--diff-filter=ACMT',
         'HEAD', '--not', '--remotes', '--', ...PATHSPECS]);
       if (r.status === 0) for (const p of r.stdout.split('\n').filter(Boolean)) encontrados.add(p);
@@ -205,10 +424,17 @@ const GITMOJI_DEL_TIPO = {
 const TIPO = /^([a-zA-Z]+)(\([^)]*\))?!?:\s*/;
 const TABLA = '(✨ funcionalidad · 🐛 arreglo · 📝 docs · ♻️ refactor · ✅ tests · ⚡️ rendimiento · 🔧 configuración · 👷 CI · 🔖 versión; tabla en gitmoji.dev)';
 
+/** ¿Lleva gitmoji? También `Revert "<asunto con gitmoji>"`, el asunto que escribe `git revert` y el botón de GitHub. */
+export function llevaGitmoji(asunto) {
+  const t = String(asunto ?? '').split(/\r?\n/, 1)[0].trim();
+  const revertido = /^Revert "(.+)"$/.exec(t);
+  return hasGitmoji(t) || Boolean(revertido && llevaGitmoji(revertido[1]));
+}
+
 /** Las dos formas válidas de un asunto sin gitmoji, con el gitmoji de su tipo: [delante, tras el tipo]. */
 export function conGitmoji(asunto) {
   const t = String(asunto ?? '').trim();
-  const tipo = TIPO.exec(t)?.[1]?.toLowerCase();
+  const tipo = /^revert\b/i.test(t) ? 'revert' : TIPO.exec(t)?.[1]?.toLowerCase();
   const g = GITMOJI_DEL_TIPO[tipo] ?? '✨';
   return [`${g} ${t}`, TIPO.test(t) ? t.replace(TIPO, (m) => `${m.trimEnd()} ${g} `) : `${g} ${t}`];
 }
@@ -216,30 +442,49 @@ export function conGitmoji(asunto) {
 /** Títulos legibles de `gh pr create|new|edit --title/-t` en la orden (sin variables de shell, que no se pueden leer). */
 export function titulosDePr(cmd) {
   if (!/\bgh\b/.test(cmd) || !/\bpr\b/.test(cmd)) return [];
-  let trozos;
-  try { trozos = SH.expand(cmd); } catch { return []; }
   const titulos = new Set();
-  for (const s of trozos) {
-    if (!ejecuta(s, 'gh')) continue;
-    let palabras;
-    try { palabras = SH.words(s).map((w) => w.text); } catch { continue; }
-    const k = palabras.findIndex((w, i) => w === 'pr' && ['create', 'new', 'edit'].includes(palabras[i + 1]));
+  for (const { argv } of ordenes(cmd, null)) {
+    if (nombre(argv[0]) !== 'gh') continue;
+    const k = argv.findIndex((w, i) => w === 'pr' && ['create', 'new', 'edit'].includes(argv[i + 1]));
     if (k < 0) continue;
-    const args = palabras.slice(k + 2);
+    const args = argv.slice(k + 2);
     for (let i = 0; i < args.length; i++) {
       const a = args[i];
       const v = a === '--title' || a === '-t' ? args[i + 1]
         : a.startsWith('--title=') ? a.slice('--title='.length)
           : /^-t[^-]/.test(a) ? a.slice(2) : undefined;
-      if (typeof v === 'string' && v.trim() && !v.includes('$') && !v.includes('`')) titulos.add(v);
+      if (typeof v === 'string' && v.trim() && !v.includes('$') && !v.includes('`') && !v.includes('__SUSTITUCION__')) titulos.add(v);
     }
   }
   return [...titulos];
 }
 
-/** Decisión para una orden: {decision: 'deny'|'ask'|null, motivo}. deny gana a ask. */
-export function evaluar(cmd, ctx) {
-  const sinGitmoji = commitMessages(cmd).filter((m) => !hasGitmoji(m));
+/**
+ * Asuntos de los commits que la orden escribe: el lector de rsc (que entiende `-m "$(cat <<EOF … EOF)"`) solo cuando
+ * alguna orden es exactamente `git commit` (no `commit-tree`), más el nuestro, que lee `-m` por palabras de shell (un
+ * `;` dentro de las comillas no corta el mensaje).
+ */
+export function asuntosDeCommit(cmd) {
+  const commits = ordenes(cmd, null).map(gitDe).filter((g) => g?.sub === 'commit');
+  if (!commits.length) return [];
+  const asuntos = new Set(commitMessages(String(cmd).replace(/\bcommit-(?=[a-z])/g, 'commit_')));
+  for (const { args } of commits) {
+    if (args.some((a) => ['-F', '--file', '-C', '-c', '--reuse-message', '--reedit-message', '--template', '-t'].includes(a) || /^--(file|template)=/.test(a))) continue;
+    if (args.includes('--no-edit')) continue;
+    for (let i = 0; i < args.length; i++) {
+      const a = args[i];
+      const v = a === '--message' || /^-[A-Za-z]*m$/.test(a) ? args[i + 1]
+        : a.startsWith('--message=') ? a.slice('--message='.length)
+          : /^-m./.test(a) ? a.slice(2) : undefined;
+      if (typeof v === 'string' && v.trim() && !/[$`]/.test(v) && !v.includes('__SUSTITUCION__')) { asuntos.add(v); break; }
+    }
+  }
+  return [...asuntos].filter((m) => !/^\s*\$/.test(m));
+}
+
+/** Decisión para una orden: {decision: 'deny'|'ask'|null, motivo}. deny gana a ask. `ctxDe`: contexto o fábrica por cwd. */
+export function evaluar(cmd, ctxDe, cwd = null) {
+  const sinGitmoji = asuntosDeCommit(cmd).filter((m) => !llevaGitmoji(m));
   if (sinGitmoji.length) {
     const asunto = sinGitmoji[0].split(/\r?\n/, 1)[0].trim();
     const [delante, tras] = conGitmoji(asunto);
@@ -249,7 +494,7 @@ export function evaluar(cmd, ctx) {
         + `o tras el tipo: «${delante}» o «${tras}» ${TABLA}.`,
     };
   }
-  const titulo = titulosDePr(cmd).find((t) => !hasGitmoji(t));
+  const titulo = titulosDePr(cmd).find((t) => !llevaGitmoji(t));
   if (titulo !== undefined) {
     const [delante, tras] = conGitmoji(titulo.trim());
     return {
@@ -258,8 +503,9 @@ export function evaluar(cmd, ctx) {
         + `lo dejaría en rojo. Repite la orden con «${delante}» o «${tras}» ${TABLA}.`,
     };
   }
-  const motivos = reglasDePeligro(cmd, ctx).map((h) => h.motivo);
-  const credenciales = credencialesQueSeEntregan(cmd, ctx);
+  const contexto = fabricaDeContexto(ctxDe);
+  const motivos = reglasDePeligro(cmd, contexto, cwd).map((h) => h.motivo);
+  const credenciales = credencialesQueSeEntregan(cmd, contexto, cwd);
   if (credenciales.length) motivos.push(`entregaría ficheros con nombre de credencial (${credenciales.slice(0, 5).join(', ')}); revisa qué se sube`);
   if (!motivos.length) return { decision: null, motivo: '' };
   return { decision: 'ask', motivo: `${PREFIJO}: esta orden ${motivos.join('; ')}. No tiene vuelta atrás: la confirma la persona.` };
@@ -279,7 +525,7 @@ export function hook(asistente, entrada, ctxDe = contextoGit) {
   const herramienta = entrada?.tool_name ?? entrada?.toolName;
   const cmd = entrada?.tool_input?.command ?? entrada?.toolInput?.command;
   if (herramienta !== 'Bash' || typeof cmd !== 'string' || !cmd) return null;
-  return salidaHook(asistente, evaluar(cmd, ctxDe(entrada.cwd || process.cwd())));
+  return salidaHook(asistente, evaluar(cmd, ctxDe, entrada.cwd || process.cwd()));
 }
 
 /** CI: ficheros con nombre de credencial que el PR añade o cambia entre base y head. */
@@ -293,28 +539,48 @@ export function credencialesDelPr(base, head, cwd = process.cwd()) {
 /** Título del PR: gitmoji como en los commits (el squash usa el título). Los PR de bots y de la App no se comprueban. */
 export function problemaDelTitulo(titulo, tipoAutor) {
   if (tipoAutor === 'Bot') return null;
-  return hasGitmoji(titulo ?? '') ? null
+  return llevaGitmoji(titulo ?? '') ? null
     : `el título del PR no lleva gitmoji («${String(titulo ?? '').trim()}»): edítalo a «${conGitmoji(titulo)[0]}» o «${conGitmoji(titulo)[1]}»`;
 }
 
+/** GET a la API de GitHub con hasta tres intentos ante un 5xx o un fallo de red (la API tiene caídas cortas). */
+async function api(url, token, fetchImpl, esperar) {
+  let ultimo;
+  for (let intento = 1; intento <= 3; intento++) {
+    if (intento > 1) await esperar((intento - 1) * 2000);
+    let r;
+    try {
+      r = await fetchImpl(url, {
+        headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' },
+      });
+    } catch (e) { ultimo = e; continue; }
+    if (r.ok) return r.json();
+    ultimo = new Error(`GitHub respondió ${r.status} a ${url.replace('https://api.github.com', '')}`);
+    if (r.status < 500) throw ultimo;
+  }
+  throw ultimo;
+}
+
+// La API de ficheros de un PR devuelve como mucho 3000 (30 páginas de 100); `changed_files` del PR dice cuántos hay.
+const MAX_FICHEROS = 3000;
+
 /** Entrada del PR por la API (sin ejecutar nada del PR): ficheros de credenciales añadidos o cambiados y título. */
-export async function entradaDelPr({ repo, pr, token, titulo, tipoAutor, fetchImpl = fetch }) {
+export async function entradaDelPr({ repo, pr, token, titulo, tipoAutor, fetchImpl = fetch, esperar = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
   const problemas = [];
   const t = problemaDelTitulo(titulo, tipoAutor);
   if (t) problemas.push(t);
-  for (let pagina = 1; pagina <= 30; pagina++) {
-    const r = await fetchImpl(`https://api.github.com/repos/${repo}/pulls/${pr}/files?per_page=100&page=${pagina}`, {
-      headers: { Accept: 'application/vnd.github+json', Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': '2022-11-28' },
-    });
-    if (!r.ok) throw new Error(`GitHub respondió ${r.status} al listar los ficheros del PR`);
-    const lote = await r.json();
+  const datos = await api(`https://api.github.com/repos/${repo}/pulls/${pr}`, token, fetchImpl, esperar);
+  if (!Number.isInteger(datos?.changed_files)) throw new Error('GitHub no dijo cuántos ficheros cambia el PR');
+  if (datos.changed_files > MAX_FICHEROS) throw new Error(`el PR cambia ${datos.changed_files} ficheros y la API solo lista ${MAX_FICHEROS}: no se puede comprobar entero`);
+  for (let pagina = 1; pagina <= MAX_FICHEROS / 100; pagina++) {
+    const lote = await api(`https://api.github.com/repos/${repo}/pulls/${pr}/files?per_page=100&page=${pagina}`, token, fetchImpl, esperar);
     if (!Array.isArray(lote)) throw new Error('GitHub devolvió una lista de ficheros no válida');
     for (const f of lote) {
       if (f.status !== 'removed' && esNombreDeCredencial(f.filename)) problemas.push(`${f.filename}: nombre de credencial (.env, .pem, .key o secrets/); si es un ejemplo, usa .env.example`);
     }
-    if (lote.length < 100) return problemas;
+    if (lote.length < 100) break;
   }
-  throw new Error('el PR tiene más de 3000 ficheros: no se puede comprobar entero');
+  return problemas;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

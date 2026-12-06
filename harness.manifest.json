@@ -135,14 +135,10 @@
       ".harness/guarda.mjs",
       ".harness/gitmoji.mjs",
       ".harness/shell-unwrap.mjs",
-      ".claude/settings.json",
       ".codex/hooks.json",
-      ".codex/agents/reviewer_frontier.toml",
-      ".codex/agents/verificador_hallazgos.toml",
-      ".opencode/agents/reviewer_frontier.md",
-      ".opencode/agents/verificador_hallazgos.md",
-      ".github/agents/reviewer_frontier.agent.md",
-      ".github/agents/verificador_hallazgos.agent.md",
+      ".codex/agents/",
+      ".opencode/agents/",
+      ".github/agents/",
       ".github/copilot-instructions.md"
     ]
   }

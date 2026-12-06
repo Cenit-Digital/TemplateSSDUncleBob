@@ -45,10 +45,14 @@ repo **[D]**. Copilot y OpenCode no ejecutan esos hooks **[D]**.
    (`docs/riesgo.md`).
 6. **Modelos de Codex vigentes** en `.codex/agents`, `.github/agents` y `docs/modelos.md`.
 7. **`.github/copilot-instructions.md`** apunta a `AGENTS.md`, para los IDE de Copilot que no leen `AGENTS.md` **[D]**.
-8. **El perfil `minimo` recibe la guarda** (y `.claude/settings.json`, `.codex/hooks.json` y los agentes revisores).
-   - `harness-upgrade` acepta en un perfil un JSON mixto o un fichero dentro de un directorio de plantilla.
-   - `.claude/settings.json` sigue siendo JSON mixto: se reemplaza solo con `--replace-json`. Un repo con hooks propios
-     (WebEmpresa) se fusiona a mano.
+8. **El perfil `minimo` recibe la guarda** (`.harness/guarda.mjs` y sus dos módulos, `.codex/hooks.json` y los
+   directorios de agentes de Codex, Copilot y OpenCode enteros).
+   - El perfil solo lista entradas exactas de `template`, `optional` o `mixedBlock`: los derivados actualizan con su
+     propia copia de `harness-upgrade.mjs`, y la de v0.8.0–v0.8.3 aborta (salida 2) ante cualquier otra entrada.
+   - `.claude/settings.json` no entra en el perfil: es JSON mixto y el hook de la guarda lo pone el script de despliegue
+     de la organización en cada PR de actualización. Si el fichero es el de una versión de la plantilla, lo reemplaza
+     (`--replace-json .claude/settings.json`); si el repo tiene hooks propios (WebEmpresa), añade solo el de la guarda;
+     si no existe, lo crea.
 
 ## Consecuencias
 
