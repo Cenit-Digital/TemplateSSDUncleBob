@@ -160,7 +160,12 @@ function pelar(palabras) {
     const t = w[i];
     if (PALABRAS_DE_CONTROL.has(t)) { i++; continue; }
     if (/^[({]./.test(t)) { w[i] = t.slice(1); continue; }
-    if (ASIGNACION.test(t)) { i++; continue; }
+    if (ASIGNACION.test(t)) {
+      // `arr=(a b c)`: las palabras hasta el `)` son valores, no una orden.
+      if (/^[A-Za-z_]\w*=\(/.test(t) && !t.endsWith(')')) { while (i < w.length && !w[i].endsWith(')')) i++; }
+      i++;
+      continue;
+    }
     const b = nombre(t);
     if (b === 'command' && /^-[vV]$/.test(w[i + 1] ?? '')) return null;
     if (Object.hasOwn(ENVOLTORIOS, b)) {
@@ -191,12 +196,13 @@ export function ordenes(cmd, cwd = process.cwd(), profundidad = 0) {
   const subshells = []; // directorio al entrar en cada `( … )`: un `cd` dentro no sale de ella
   for (const segmento of SH.segments(resto)) {
     const texto = segmento.trim();
-    if (/^\((?!\()/.test(texto)) subshells.push(dir);
+    const abre = /^\((?!\()/.test(texto);
+    if (abre) subshells.push(dir);
     // Las sustituciones de este segmento corren antes que él y en su directorio.
     for (let k = (segmento.match(/__SUSTITUCION__/g) || []).length; k > 0 && dentro.length; k--) {
       salida.push(...ordenes(dentro.shift(), dir, profundidad + 1));
     }
-    const cierres = (/\)+$/.exec(texto.replace(/;$/, '').trimEnd())?.[0].length ?? 0) - (/\(/.test(texto.slice(1)) ? 1 : 0);
+    const cierres = cierresDeSubshell(abre ? texto.slice(1) : texto);
     salida.push(...ordenSimple(segmento));
     for (let k = 0; k < cierres && subshells.length; k++) dir = subshells.pop();
   }
@@ -222,6 +228,18 @@ export function ordenes(cmd, cwd = process.cwd(), profundidad = 0) {
     if (b === 'pushd' && argv[1]) { dir = resolverRuta(dir, argv[1]); return []; }
     return [{ argv, cwd: dir }];
   }
+}
+
+/**
+ * Cuántas subshells abiertas en segmentos anteriores cierra este: los `)` finales, menos los que cierran un `(` del propio
+ * segmento (`$((1+2))`, `arr=(a b)`, `f() (…)`). Lo que va entre comillas no cuenta.
+ */
+function cierresDeSubshell(texto) {
+  const t = texto.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, '""').replace(/;$/, '').trimEnd();
+  const finales = /\)+$/.exec(t)?.[0].length ?? 0;
+  const antes = t.slice(0, t.length - finales);
+  const abiertos = Math.max(0, (antes.match(/\(/g) || []).length - (antes.match(/\)/g) || []).length);
+  return Math.max(0, finales - abiertos);
 }
 
 /** Ruta absoluta de `ruta` desde `dir`; null si depende de algo que no se puede leer (`$VAR`, comodines, `-`). */

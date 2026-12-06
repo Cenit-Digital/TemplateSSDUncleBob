@@ -353,6 +353,10 @@ test('ordenes(): subshells, continuaciones de línea y $( ) en heredocs sin comi
   const v = (cmd) => ordenes(cmd, '/t').map((x) => [x.argv.join(' '), x.cwd]);
   assert.deepEqual(v('(cd /tmp && pwd); pwd'), [['pwd', '/tmp'], ['pwd', '/t']]);
   assert.deepEqual(v('(cd a; (cd b; pwd); pwd); pwd'), [['pwd', '/t/a/b'], ['pwd', '/t/a'], ['pwd', '/t']]);
+  assert.deepEqual(v('(cd a; echo $((1+2)); pwd); pwd'), [['echo $((1+2))', '/t/a'], ['pwd', '/t/a'], ['pwd', '/t']],
+    'los ) de la aritmética no cierran la subshell');
+  assert.deepEqual(v('(cd a; echo "x)"; pwd); pwd').map((x) => x[1]), ['/t/a', '/t/a', '/t'], 'ni los de entre comillas');
+  assert.deepEqual(v('arr=(rm -rf /); cd x; pwd'), [['pwd', '/t/x']], 'una asignación de array no ejecuta nada');
   assert.deepEqual(v('cd /tmp && echo $(pwd)'), [['pwd', '/tmp'], ['echo __SUSTITUCION__', '/tmp']]);
   assert.deepEqual(v('git \\\nstatus'), [['git status', '/t']]);
   assert.deepEqual(v("echo 'a \\\nb'"), [['echo a \\\nb', '/t']], 'entre comillas simples no se une');
