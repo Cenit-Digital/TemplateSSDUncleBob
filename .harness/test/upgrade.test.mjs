@@ -1525,3 +1525,16 @@ test('esLaPlantilla reconoce la plantilla por GITHUB_REPOSITORY o por su remoto,
   for (const r of ['Cenit-Digital/TemplateSSDUncleBob', 'https://github.com/Cenit-Digital/TemplateSSDUncleBob.git', 'git@github-global:Cenit-Digital/TemplateSSDUncleBob.git']) assert.equal(esLaPlantilla(r), true, r);
   for (const r of ['Cenit-Digital/ActasReuniones', 'Otra/TemplateSSDUncleBob', 'Cenit-Digital/TemplateSSDUncleBobX', '']) assert.equal(esLaPlantilla(r), false, r);
 });
+
+test('primera adopción: sin manifiesto, --apply lo escribe ya adaptado y la pasada siguiente no ve deriva (v0.8.4)', () => {
+  const t = tplV({ template: [...MANIFEST.template, 'harness.manifest.json'], project: ['proj.txt', 'ver.json', 'solo-plantilla.md'] }, { 'solo-plantilla.md': 'de la plantilla\n' });
+  const p = proj({});
+  assert.equal(fs.existsSync(path.join(p, 'harness.manifest.json')), false);
+  assert.equal(exec(t, p, APPLY).code, 0);
+  const escrito = JSON.parse(rd(p, 'harness.manifest.json'));
+  assert.ok(!escrito.project.includes('solo-plantilla.md'), 'sin las entradas project que el derivado no tiene');
+  assert.ok(escrito.project.includes('proj.txt') && escrito.project.includes('ver.json'));
+  git(p, 'commit', '-q', '-m', 'aplicado'); // --apply ya lo deja en el índice (con el bit de run.sh)
+  const otra = run(t, p);
+  assert.equal(otra.code, 0, otra.out);
+});
