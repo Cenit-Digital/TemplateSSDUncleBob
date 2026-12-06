@@ -45,8 +45,10 @@ const PATHSPECS = ['**/.env', '**/.env.*', '**/*.pem', '**/*.key', '**/secrets/*
 
 // --- Contexto de git (inyectable en los tests) ------------------------------------------------------------------------
 export function contextoGit(cwd) {
+  // La guarda nunca cambia nada: sin editor, sin preguntas y sin los bloqueos opcionales que reescriben el índice.
+  const entorno = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_EDITOR: 'true', GIT_SEQUENCE_EDITOR: 'true', GIT_TERMINAL_PROMPT: '0' };
   const git = (args) => spawnSync('git', ['-C', cwd, ...args], {
-    encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'],
+    encoding: 'utf8', timeout: 4000, stdio: ['ignore', 'pipe', 'ignore'], env: entorno,
   });
   const salida = (args) => { const r = git(args); return r.status === 0 ? r.stdout.trim() : null; };
   return {
@@ -58,6 +60,7 @@ export function contextoGit(cwd) {
     raiz: () => salida(['rev-parse', '--show-toplevel']),
     // Rama remota que actualiza un `git push` sin refspec (push.default, upstream): «origin/main» → «main».
     destinoDelPush: () => (salida(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{push}']) || '').replace(/^[^/]+\//, '') || null,
+    pushDefault: () => salida(['config', 'push.default']),
     git,
   };
 }
@@ -84,26 +87,37 @@ const nombre = (w) => String(w ?? '').replace(/^.*\//, '');
 const home = () => process.env.HOME || os.homedir();
 
 /** Heredocs: el cuerpo es texto que se escribe, salvo que se lo den a una shell (`bash <<EOF`), y entonces es orden. */
+// En su lugar queda `__HEREDOC_<n>__`, en el segmento de la orden dueña: lo que ejecuta se evalúa en su directorio.
 function heredocs(cmd) {
   const ejecutados = [];
   const resto = cmd.replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)/g, (todo, _q, _d, linea, cuerpo, pos) => {
     const dueño = SH.segments(cmd.slice(0, pos).split('\n').pop()).pop() ?? '';
     const argv = pelar(SH.words(dueño).map((w) => w.text));
-    if (argv && SHELLS.has(nombre(argv[0])) && !argv.slice(1).some((a) => /^-[A-Za-z]*c/.test(a))) ejecutados.push(cuerpo);
+    if (argv && SHELLS.has(nombre(argv[0])) && !argv.slice(1).some((a) => /^-[A-Za-z]*c/.test(a))) ejecutados.push([cuerpo]);
     // Con el delimitador sin comillas, la shell expande el cuerpo: sus `$( … )` y comillas invertidas se ejecutan.
-    else if (!_q) ejecutados.push(...sustituciones(cuerpo.replace(/'/g, ' ')).dentro);
-    return linea;
+    else if (!_q) ejecutados.push(sustituciones(cuerpo.replace(/'/g, ' ')).dentro);
+    else ejecutados.push([]);
+    return ` __HEREDOC_${ejecutados.length - 1}__${linea}`;
   });
   return { resto, ejecutados };
 }
+const HEREDOC = /^__HEREDOC_(\d+)__$/;
 
-/** Une las líneas partidas con `\` al final (fuera de comillas simples), como hace la shell antes de leer la orden. */
+/**
+ * Une las líneas partidas con `\` al final (fuera de comillas simples), como hace la shell antes de leer la orden, y
+ * quita los comentarios (`#` al empezar una palabra, fuera de comillas, hasta el salto de línea): un `\` al final de un
+ * comentario no une la línea siguiente, y lo que dice un comentario no se ejecuta.
+ */
 function unirContinuaciones(cmd) {
   let salida = '';
   let simple = false;
   for (let i = 0; i < cmd.length; i++) {
     const c = cmd[i];
     if (simple) { salida += c; if (c === "'") simple = false; continue; }
+    if (c === '#' && (salida === '' || /[\s;&|()]$/.test(salida)) && !comillasDobles(salida)) {
+      while (i + 1 < cmd.length && cmd[i + 1] !== '\n') i++;
+      continue;
+    }
     if (c === '\\' && cmd[i + 1] === '\n') { i++; continue; }
     if (c === '\\') { salida += c + (cmd[i + 1] ?? ''); i++; continue; }
     if (c === "'" && !comillasDobles(salida)) simple = true;
@@ -153,7 +167,7 @@ function comillasDobles(texto) {
 }
 
 /** Quita palabras de control, asignaciones y envoltorios; null si no ejecuta nada (o es `command -v`). */
-function pelar(palabras) {
+function pelar(palabras, crudas = null) {
   const w = [...palabras];
   let i = 0;
   while (i < w.length) {
@@ -162,7 +176,9 @@ function pelar(palabras) {
     if (/^[({]./.test(t)) { w[i] = t.slice(1); continue; }
     if (ASIGNACION.test(t)) {
       // `arr=(a b c)`: las palabras hasta el `)` son valores, no una orden.
-      if (/^[A-Za-z_]\w*=\(/.test(t) && !t.endsWith(')')) { while (i < w.length && !w[i].endsWith(')')) i++; }
+      // Se mira la palabra como se escribió: `X='(texto'` es una cadena, no un array.
+      const cruda = crudas?.[i] ?? t;
+      if (/^[A-Za-z_]\w*=\(/.test(cruda) && !cruda.endsWith(')')) { while (i < w.length && !(crudas?.[i] ?? w[i]).endsWith(')')) i++; }
       i++;
       continue;
     }
@@ -202,17 +218,25 @@ export function ordenes(cmd, cwd = process.cwd(), profundidad = 0) {
     for (let k = (segmento.match(/__SUSTITUCION__/g) || []).length; k > 0 && dentro.length; k--) {
       salida.push(...ordenes(dentro.shift(), dir, profundidad + 1));
     }
-    const cierres = cierresDeSubshell(abre ? texto.slice(1) : texto);
+    for (const m of segmento.matchAll(/__HEREDOC_(\d+)__/g)) {
+      for (const c of ejecutados[Number(m[1])] ?? []) salida.push(...ordenes(c, dir, profundidad + 1));
+      ejecutados[Number(m[1])] = [];
+    }
+    const cierres = cierresDeSubshell((abre ? texto.slice(1) : texto).replace(/\s*__HEREDOC_\d+__/g, ''));
     salida.push(...ordenSimple(segmento));
     for (let k = 0; k < cierres && subshells.length; k++) dir = subshells.pop();
   }
   for (const s of dentro) salida.push(...ordenes(s, dir, profundidad + 1));
-  for (const c of ejecutados) salida.push(...ordenes(c, dir, profundidad + 1));
+  for (const lista of ejecutados) for (const c of lista) salida.push(...ordenes(c, dir, profundidad + 1));
   return salida;
 
   function ordenSimple(segmento) {
     let argv;
-    try { argv = pelar(SH.words(segmento).map((w) => w.text)); } catch { argv = null; }
+    try {
+      const ws = SH.words(segmento).filter((x) => !HEREDOC.test(x.text));
+      const crudas = ws.map((x, k) => segmento.slice(x.start, k + 1 < ws.length ? ws[k + 1].start : segmento.length).trimEnd());
+      argv = pelar(ws.map((x) => x.text), crudas);
+    } catch { argv = null; }
     if (!argv) return [];
     const b = nombre(argv[0]);
     if (b === 'eval') return ordenes(argv.slice(1).join(' '), dir, profundidad + 1);
@@ -282,10 +306,33 @@ function fabricaDeContexto(ctxDe) {
 const FABRICA = Symbol('fábrica de contextos');
 const CONTEXTO_NULO = {
   esRepo: () => false, ramaPorDefecto: () => 'main', ramaActual: () => null, esEtiqueta: () => false, raiz: () => null,
-  destinoDelPush: () => null, git: () => ({ status: 1, stdout: '' }),
+  destinoDelPush: () => null, pushDefault: () => null, git: () => ({ status: 1, stdout: '' }),
 };
 
 const OPCIONES_CON_VALOR = new Set(['-o', '--push-option', '--repo', '--receive-pack', '--exec']);
+
+/** Opciones y posicionales de un `git push`, iguales para todas las reglas: `-fn` son dos opciones y `-o` lleva valor. */
+function leerPush(args) {
+  const largas = new Set();
+  const cortas = new Set();
+  const posicionales = [];
+  for (let j = 0; j < args.length; j++) {
+    const w = args[j];
+    if (w === '--') { posicionales.push(...args.slice(j + 1)); break; }
+    if (OPCIONES_CON_VALOR.has(w)) { j++; continue; }
+    if (w.startsWith('--')) { largas.add(w.split('=')[0]); continue; }
+    if (/^-[^-]/.test(w)) {
+      for (let k = 1; k < w.length; k++) {
+        if (w[k] === 'o') { if (k === w.length - 1) j++; break; } // -o<valor> o -o <valor>
+        cortas.add(w[k]);
+      }
+      continue;
+    }
+    posicionales.push(w);
+  }
+  const tiene = (larga, corta) => largas.has(larga) || Boolean(corta && cortas.has(corta));
+  return { largas, cortas, posicionales, tiene, refspecs: posicionales.slice(1), simulado: tiene('--dry-run', 'n') };
+}
 
 /**
  * Destinos de un `git push` que reescriben o borran historia compartida: forzado (también con lease o `+refspec`) o
@@ -300,25 +347,22 @@ export function destinosProtegidos(orden, ctx) {
     args = g.args;
   }
   if (!ctx.esRepo()) return [];
-  const opciones = [];
-  const posicionales = [];
-  for (let j = 0; j < args.length; j++) {
-    const w = args[j];
-    if (OPCIONES_CON_VALOR.has(w)) { j++; continue; }
-    if (w === '--') { posicionales.push(...args.slice(j + 1)); break; }
-    if (w.startsWith('-')) opciones.push(w); else posicionales.push(w);
-  }
-  const refspecs = posicionales.slice(1);
-  if (opciones.includes('--dry-run') || tieneCorta(opciones, 'n')) return []; // simulación: no cambia nada
-  const borra = opciones.some((o) => o === '--delete' || o === '-d');
-  const forzado = opciones.some((o) => /^(--force|--force-with-lease(=.*)?|--force-if-includes)$/.test(o) || /^-[A-Za-z]*f/.test(o))
+  const { largas, refspecs, tiene, simulado } = leerPush(args);
+  if (simulado) return []; // simulación: no cambia nada
+  const borra = tiene('--delete', 'd');
+  const forzado = tiene('--force', 'f') || largas.has('--force-with-lease') || largas.has('--force-if-includes')
     || refspecs.some((r) => r.startsWith('+'));
-  if (opciones.includes('--mirror')) return ['todas las ramas y etiquetas (--mirror)'];
-  if (forzado && opciones.some((o) => ['--all', '--tags', '--branches'].includes(o))) return ['todas las ramas o etiquetas'];
+  if (largas.has('--mirror')) return ['todas las ramas y etiquetas (--mirror)'];
+  if (forzado && ['--all', '--tags', '--branches'].some((o) => largas.has(o))) return ['todas las ramas o etiquetas'];
   const porDefecto = ctx.ramaPorDefecto();
   const protegido = (rama) => rama === porDefecto || rama === 'main' || rama === 'master';
   if (refspecs.length === 0) {
     if (!forzado) return [];
+    // push.default=matching publica todas las ramas que existen en los dos lados: cuentan las protegidas que haya.
+    if (ctx.pushDefault?.() === 'matching') {
+      return [...new Set([porDefecto, 'main', 'master'])]
+        .filter((b) => ctx.git(['show-ref', '--verify', '--quiet', `refs/heads/${b}`]).status === 0).map((b) => `la rama ${b}`);
+    }
     const actual = ctx.ramaActual();
     if (!actual) return ['HEAD separado'];
     // Sin refspec, git publica en la rama remota que diga push.default (con «upstream», otra distinta de la local).
@@ -403,20 +447,19 @@ export function reglasDePeligro(cmd, ctxDe, cwd = null) {
 }
 
 /** Lo que publica un `git push` (las fuentes de sus refspecs; HEAD sin refspec), como argumentos de `git log`. */
-function origenesDelPush(args) {
-  const opciones = [];
-  const posicionales = [];
-  for (let j = 0; j < args.length; j++) {
-    const w = args[j];
-    if (OPCIONES_CON_VALOR.has(w)) { j++; continue; }
-    if (w === '--') { posicionales.push(...args.slice(j + 1)); break; }
-    (w.startsWith('-') ? opciones : posicionales).push(w);
+function origenesDelPush({ largas, refspecs }, ctx) {
+  if (largas.has('--mirror')) return ['--all'];
+  if (largas.has('--all') || largas.has('--branches')) return ['--branches'];
+  const salida = [];
+  for (let k = 0; k < refspecs.length; k++) {
+    const s = refspecs[k];
+    if (s === 'tag' && refspecs[k + 1]) { salida.push(`refs/tags/${refspecs[++k]}`); continue; } // `git push origin tag v1`
+    const fuente = s.replace(/^\+/, '').split(':')[0];
+    if (fuente) salida.push(fuente);
   }
-  if (opciones.includes('--mirror')) return ['--all'];
-  if (opciones.some((o) => o === '--all' || o === '--branches')) return ['--branches'];
-  const refspecs = posicionales.slice(1);
-  if (!refspecs.length) return opciones.includes('--tags') ? ['--tags'] : ['HEAD'];
-  return [...new Set(refspecs.map((s) => s.replace(/^\+/, '').split(':')[0]).filter((s) => s && !s.startsWith('-')))];
+  if (!refspecs.length) salida.push(ctx?.pushDefault?.() === 'matching' ? '--branches' : 'HEAD');
+  if (largas.has('--tags')) salida.push('--tags');
+  return [...new Set(salida)];
 }
 
 /**
@@ -447,7 +490,11 @@ export function credencialesQueSeEntregan(cmd, ctxDe, cwd = null) {
       const todo = args.some((a) => ['-A', '--all', '-u', '--update', '--pathspec-from-file'].includes(a));
       if (!rutas.length && !todo) continue;
       // Lo que añadiría de verdad, con sus opciones (-f añade ignorados, -u solo seguidos): git lo simula sin tocar nada.
-      const r = ctx.git(['-c', 'core.quotepath=false', 'add', '--dry-run', '--ignore-missing', ...args]);
+      // -p, -i y -e no se simulan (abrirían un editor o tocarían el índice): se simula el add completo de esas rutas,
+      // que es lo más que podrían elegir.
+      const simulables = args.flatMap((a) => (['--patch', '--interactive', '--edit'].includes(a) ? []
+        : /^-[A-Za-z]+$/.test(a) ? (a.replace(/[pie]/g, '') === '-' ? [] : [a.replace(/[pie]/g, '')]) : [a]));
+      const r = ctx.git(['-c', 'core.quotepath=false', 'add', '--dry-run', '--ignore-missing', ...simulables]);
       for (const linea of String(r.stdout || '').split('\n')) {
         const m = /^add '(.*)'$/.exec(linea);
         if (m && esNombreDeCredencial(m[1])) añadidos.add(m[1]);
@@ -474,8 +521,9 @@ export function credencialesQueSeEntregan(cmd, ctxDe, cwd = null) {
         if (/^[AMTC]/.test(item) && esNombreDeCredencial(item.slice(3))) encontrados.add(item.slice(3));
       }
     } else {
-      if (args.some((a) => ['--delete', '-d', '--dry-run', '-n'].includes(a))) continue;
-      const origenes = origenesDelPush(args);
+      const push = leerPush(args);
+      if (push.simulado || push.tiene('--delete', 'd')) continue;
+      const origenes = origenesDelPush(push, ctx);
       const clave = `${g.cwd}\0${origenes.join('\0')}`;
       if (!origenes.length || vistos.has(clave)) continue;
       vistos.add(clave);
@@ -652,17 +700,17 @@ export async function entradaDelPr({ repo, pr, token, titulo, tipoAutor, fetchIm
   const datos = await api(`https://api.github.com/repos/${repo}/pulls/${pr}`, token, fetchImpl, esperar);
   if (!Number.isInteger(datos?.changed_files)) throw new Error('GitHub no dijo cuántos ficheros cambia el PR');
   if (datos.changed_files > MAX_FICHEROS) throw new Error(`el PR cambia ${datos.changed_files} ficheros y la API solo lista ${MAX_FICHEROS}: no se puede comprobar entero`);
-  let vistos = 0;
+  const vistos = new Set(); // rutas únicas: si la lista cambia entre páginas, una repetida no tapa una que falta
   for (let pagina = 1; pagina <= MAX_FICHEROS / 100; pagina++) {
     const lote = await api(`https://api.github.com/repos/${repo}/pulls/${pr}/files?per_page=100&page=${pagina}`, token, fetchImpl, esperar);
     if (!Array.isArray(lote)) throw new Error('GitHub devolvió una lista de ficheros no válida');
     for (const f of lote) {
       if (f.status !== 'removed' && esNombreDeCredencial(f.filename)) problemas.push(`${f.filename}: nombre de credencial (.env, .pem, .key o secrets/); si es un ejemplo, usa .env.example`);
     }
-    vistos += lote.length;
+    for (const f of lote) vistos.add(f.filename);
     if (lote.length < 100) break;
   }
-  if (vistos < datos.changed_files) throw new Error(`GitHub listó ${vistos} de los ${datos.changed_files} ficheros del PR: no se puede comprobar entero`);
+  if (vistos.size < datos.changed_files) throw new Error(`GitHub listó ${vistos.size} de los ${datos.changed_files} ficheros del PR: no se puede comprobar entero`);
   return problemas;
 }
 

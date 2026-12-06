@@ -99,8 +99,14 @@ export function checkBody(body) {
     }
     const resultado = campos.get(norm('Resultado'));
     // Sin elegir es «superada | bloqueada» (o «/», «o»); una explicación que nombre la otra palabra vale.
-    const sinElegir = resultado && new RegExp(`^(${RESULTADOS.join('|')})\\s*(?:[|/]|o\\s)\\s*(${RESULTADOS.join('|')})\\b`).test(norm(resultado));
-    if (resultado && (!RESULTADOS.includes(norm(resultado).split(/[ .,;:(|/]/)[0]) || sinElegir)) problems.push(`«Resultado» de la recuperación debe empezar por «superada» o «bloqueada»`);
+    // Con casillas (`superada [ ] / bloqueada [ ]`), vale la única marcada; sin marcar ninguna, no hay elección.
+    const casillas = [...norm(resultado || '').matchAll(new RegExp(`(${RESULTADOS.join('|')})\\s*\\[\\s*(x?)\\s*\\]`, 'g'))];
+    const marcadas = casillas.filter((m) => m[2] === 'x');
+    const sinCasillas = norm(resultado || '').replace(/\[\s*x?\s*\]/g, ' ').replace(/\s+/g, ' ').trim();
+    const sinElegir = resultado && (casillas.length ? marcadas.length !== 1
+      : new RegExp(`^(${RESULTADOS.join('|')})\\s*(?:[|/]|o\\s)\\s*(${RESULTADOS.join('|')})\\b`).test(sinCasillas));
+    const primera = casillas.length && marcadas.length === 1 ? marcadas[0][1] : norm(resultado || '').split(/[ .,;:(|/[]/)[0];
+    if (resultado && (!RESULTADOS.includes(primera) || sinElegir)) problems.push(`«Resultado» de la recuperación debe empezar por «superada» o «bloqueada»`);
   }
   if (marked === null) problems.push(`falta la casilla «${CHECKBOX}»`);
   else if (!marked) problems.push(`la casilla «${CHECKBOX}» no está marcada`);

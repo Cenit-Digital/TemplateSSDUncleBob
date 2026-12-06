@@ -56,8 +56,8 @@ y un `cd "$X"` deja el directorio como desconocido. Después decide:
 | --- | --- | --- |
 | `git commit -m` o `gh pr create\|edit --title` sin gitmoji | deniega y propone el mensaje con el gitmoji de su tipo (`fix` → 🐛, `docs` → 📝; si no, ✨) | igual |
 | Destruye trabajo o historia: `reset --hard`, `clean -f` (no con `-n`), `checkout -- .`, `restore .` (no `--staged` solo), `--no-verify` o `commit -n`, `branch -D`, `dd of=/dev/…`, `mkfs`, `rm -rf` de `/`, `~`, `$HOME`, el proyecto o su `.git` (también `/*`, `~/*` o tras un `cd`) | pide confirmación (`ask`) | deniega con la explicación |
-| Push forzado o borrado (`--delete`, `:rama`) de la rama por defecto, `main`, `master` o una etiqueta (sin refspec, también la rama remota que diga `push.default`); `--mirror`; forzado con `--all`/`--tags` o con HEAD separado. Con `--dry-run` no cuenta | pide confirmación | deniega |
-| Commit (también tras un `git add` en la misma orden, con sus opciones: `-f` añade ignorados) o push que publica (lo de sus refspecs, o HEAD) un fichero con nombre de credencial | pide confirmación | deniega |
+| Push forzado o borrado (`--delete`, `:rama`) de la rama por defecto, `main`, `master` o una etiqueta (sin refspec, también la rama remota que diga `push.default`, y con `matching`, todas las protegidas); `--mirror`; forzado con `--all`/`--tags` o con HEAD separado. Con `--dry-run` no cuenta | pide confirmación | deniega |
+| Commit (también tras un `git add` en la misma orden, con sus opciones: `-f` añade ignorados; `-p`, `-i` y `-e` cuentan todas sus rutas y la guarda no toca el índice) o push que publica (lo de sus refspecs, o HEAD) un fichero con nombre de credencial | pide confirmación | deniega |
 
 Lo demás pasa: push forzado a una rama de PR tras un rebase, `rm -rf node_modules`, SQL, `curl | bash` o una orden que
 solo se menciona (`echo "git reset --hard"`). Si la entrada es ilegible, el script falla, la orden no corre en un repo o

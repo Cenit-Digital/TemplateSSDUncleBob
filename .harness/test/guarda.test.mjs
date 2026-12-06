@@ -279,7 +279,8 @@ test('modo entrada: reintenta un 5xx, no un 4xx, y acepta justo 3000 ficheros pe
   f = falsa(() => ({ status: 404 }));
   await assert.rejects(entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl: f.fetchImpl, esperar: sinEspera }), /404/);
   assert.equal(f.llamadas.length, 1);
-  f = falsa((url) => (url.endsWith('/pulls/7') ? { status: 200, body: { changed_files: 3000 } } : { status: 200, body: pagina(100) }));
+  const unicas = (url) => { const n = Number(new URL(url).searchParams.get('page')); return pagina(100, Array.from({ length: 100 }, (_, i) => `p${n}/f${i}.js`)); };
+  f = falsa((url) => (url.endsWith('/pulls/7') ? { status: 200, body: { changed_files: 3000 } } : { status: 200, body: unicas(url) }));
   assert.deepEqual(await entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl: f.fetchImpl, esperar: sinEspera }), []);
   assert.equal(f.llamadas.length, 31);
   f = falsa(() => ({ status: 200, body: { changed_files: 3001 } }));
@@ -360,7 +361,7 @@ test('ordenes(): subshells, continuaciones de línea y $( ) en heredocs sin comi
   assert.deepEqual(v('cd /tmp && echo $(pwd)'), [['pwd', '/tmp'], ['echo __SUSTITUCION__', '/tmp']]);
   assert.deepEqual(v('git \\\nstatus'), [['git status', '/t']]);
   assert.deepEqual(v("echo 'a \\\nb'"), [['echo a \\\nb', '/t']], 'entre comillas simples no se une');
-  assert.deepEqual(v('cat <<EOF\n$(pwd)\nEOF'), [['cat', '/t'], ['pwd', '/t']]);
+  assert.deepEqual(v('cat <<EOF\n$(pwd)\nEOF'), [['pwd', '/t'], ['cat', '/t']], 'el cuerpo se expande antes de que corra cat');
   assert.deepEqual(v("cat <<'EOF'\n$(pwd)\nEOF"), [['cat', '/t']]);
   assert.equal(decision('git \\\n  reset --hard'), 'ask');
   assert.equal(decision('cat > x <<EOF\n$(git reset --hard)\nEOF'), 'ask');
@@ -377,4 +378,65 @@ test('gitmoji: solo el primer -m es el asunto; un ; dentro del cuerpo no inventa
 test('modo entrada: si GitHub lista menos ficheros de los que dice el PR, falla (no da verde sin mirarlos)', async () => {
   const fetchImpl = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/pulls/7') ? { changed_files: 2 } : []) });
   await assert.rejects(entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl, esperar: async () => {} }), /0 de los 2/);
+});
+
+// --- Segunda revisión de Codex (6-12-2026), sobre los arreglos de la primera ----------------------------------------
+
+test('la guarda no cambia el índice: git add -e/-p/-i se simula sin editor ni selección, con todas sus rutas', () => {
+  const { d, git } = repo();
+  fs.writeFileSync(path.join(d, 'README.md'), 'cambio\n');
+  fs.writeFileSync(path.join(d, '.env'), 'X=1\n');
+  for (const cmd of ['git add --edit README.md && git commit -m "✨ feat: x"', 'git add -p README.md .env && git commit -m "✨ feat: x"',
+    'git add -i .env; git commit -m "✨ feat: x"']) {
+    const r = evaluar(cmd, contextoGit, d);
+    assert.equal(git('diff', '--cached', '--name-only'), '', `${cmd}: el índice sigue igual`);
+    if (cmd.includes('.env')) assert.equal(r.decision, 'ask', cmd);
+  }
+});
+
+test('push: -o lleva su valor y -vn es simulación, igual en las dos reglas', () => {
+  assert.equal(decision('git push -opipeline -f origin main'), 'ask', 'la n de «pipeline» no es --dry-run');
+  assert.equal(decision('git push -fo ci.skip origin main'), 'ask');
+  assert.equal(decision('git push -vnf origin main'), null);
+  const { d, git } = repoConRemoto();
+  fs.writeFileSync(path.join(d, 'fixture.key'), 'ficticio\n');
+  git('add', 'fixture.key');
+  git('commit', '-qm', '🔧 chore: fixture');
+  for (const cmd of ['git push -vn origin HEAD', 'git push -v -n origin HEAD']) assert.equal(evaluar(cmd, contextoGit, d).decision, null, cmd);
+  assert.equal(evaluar('git push -v origin HEAD', contextoGit, d).decision, 'ask');
+});
+
+test('ordenes(): una cadena con paréntesis no es un array, y un comentario no une ni ejecuta', () => {
+  const v = (cmd) => ordenes(cmd, '/t').map((x) => [x.argv.join(' '), x.cwd]);
+  assert.deepEqual(v("ETIQUETA='(borrador' printf ok"), [['printf ok', '/t']]);
+  assert.deepEqual(v('ETIQUETA="(a b" git status'), [['git status', '/t']]);
+  assert.deepEqual(v('echo uno # nota \\\nprintf dos'), [['echo uno', '/t'], ['printf dos', '/t']]);
+  assert.deepEqual(v('echo hola # ; rm -rf /'), [['echo hola', '/t']], 'lo que dice un comentario no se ejecuta');
+  assert.deepEqual(v('echo a#b; echo "# no"'), [['echo a#b', '/t'], ['echo # no', '/t']], 'no es comentario a media palabra ni entre comillas');
+  assert.deepEqual(v('cat <<EOF\n$(pwd)\nEOF\ncd /tmp'), [['pwd', '/t'], ['cat', '/t']], 'el heredoc se expande antes del cd');
+});
+
+test('credenciales del push: `tag v1`, --tags con una rama y push.default=matching', () => {
+  const { d, git } = repoConRemoto();
+  git('switch', '-q', '-c', 'tema');
+  git('push', '-q', 'origin', 'tema');
+  git('switch', '-q', 'main');
+  fs.writeFileSync(path.join(d, 'fixture.key'), 'ficticio\n');
+  git('add', 'fixture.key');
+  git('commit', '-qm', '🔧 chore: fixture');
+  git('tag', 'v1');
+  git('switch', '-q', 'tema');
+  assert.equal(evaluar('git push origin tag v1', contextoGit, d).decision, 'ask');
+  assert.equal(evaluar('git push --tags origin tema', contextoGit, d).decision, 'ask');
+  assert.equal(evaluar('git push origin tema', contextoGit, d).decision, null);
+  git('config', 'push.default', 'matching');
+  assert.equal(evaluar('git push', contextoGit, d).decision, 'ask', 'matching publica también main');
+  assert.equal(evaluar('git push -f', contextoGit, d).decision, 'ask');
+});
+
+test('modo entrada: una ruta repetida entre páginas no cuenta dos veces', async () => {
+  const lote = (n) => Array.from({ length: n }, (_, i) => ({ status: 'added', filename: `f${i}.js` }));
+  const fetchImpl = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/pulls/7') ? { changed_files: 101 }
+    : url.includes('page=1') ? lote(100) : [{ status: 'added', filename: 'f99.js' }]) });
+  await assert.rejects(entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl, esperar: async () => {} }), /100 de los 101/);
 });
