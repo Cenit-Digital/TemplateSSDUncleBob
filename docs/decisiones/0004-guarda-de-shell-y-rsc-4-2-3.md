@@ -53,6 +53,9 @@ repo **[D]**. Copilot y OpenCode no ejecutan esos hooks **[D]**.
      de la organización en cada PR de actualización. Si el fichero es el de una versión de la plantilla, lo reemplaza
      (`--replace-json .claude/settings.json`); si el repo tiene hooks propios (WebEmpresa), añade solo el de la guarda;
      si no existe, lo crea.
+   - La primera adopción (un repo sin `harness.manifest.json`) se hace en una sola pasada: `--apply` escribe el manifiesto
+     ya adaptado a los ficheros del derivado, y el perfil se elige al desplegar (`minimo` en un repo que nunca tuvo el
+     arnés).
 
 ## Consecuencias
 
