@@ -80,3 +80,13 @@ clasifique cada fichero rastreado. La v0.8.2:
 
 Probado antes de publicar en seis derivados reales (Actas, Holded, Transcribir, ReunionesVdoNinja, Scrapear y Portal): 0 fallos
 en los tests que ejecuta su CI.
+
+## v0.8.3: deriva falsa en `harness-drift.yml`
+
+El primer run de deriva en los derivados con perfil «minimo» (DocsTemplate, 2026-12-05) marcó `harness.manifest.json` como
+diferente aunque el repo estaba al día **[M]**. Causa, comprobada en un run real con el mismo contenedor: `actions/checkout`
+añade `safe.directory` a un HOME temporal que desaparece al terminar su paso; el job corre con `HOME=/github/home`, el checkout
+es de otro uid (`1001`) y `git ls-files` falla con `fatal: detected dubious ownership`. `harness-upgrade` tolera ese fallo, no
+puede adaptar el manifiesto a los ficheros rastreados y lo compara en crudo con el de la plantilla. Con `safe.directory` puesto,
+el mismo check da «15 ficheros de plantilla sin deriva». La v0.8.3 añade al workflow el paso que ya usa `harness-ci.yml`
+(`GIT_CONFIG_*` en `GITHUB_ENV`) y un test que lo exige. Sin cambios en la herramienta.
