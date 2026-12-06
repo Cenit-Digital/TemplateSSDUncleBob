@@ -73,3 +73,12 @@ test('toda acción externa va fijada por un SHA de 40 caracteres, con su versió
     }
   }
 });
+
+test('la deriva del arnés autoriza el checkout antes de comparar: en el contenedor git lo rechaza por «dubious ownership»', () => {
+  const f = FLOWS.find(([n]) => n === 'harness-drift.yml');
+  if (!f) return;
+  const t = f[1];
+  const a = t.indexOf('GIT_CONFIG_KEY_$index=safe.directory');
+  const b = t.indexOf('node scripts/harness-upgrade.mjs --check');
+  assert.ok(a !== -1 && b !== -1 && a < b, 'harness-drift.yml debe autorizar el directorio (safe.directory) antes de ejecutar --check');
+});
