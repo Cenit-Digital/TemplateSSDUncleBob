@@ -98,8 +98,9 @@ export function checkBody(body) {
       if (!campos.has(norm(campo))) problems.push(`la sección «${RECUPERACION}» no dice «${campo}: …»`);
     }
     const resultado = campos.get(norm('Resultado'));
-    const elegido = resultado && RESULTADOS.filter((r) => new RegExp(`\\b${r}\\b`).test(norm(resultado)));
-    if (resultado && (!RESULTADOS.includes(norm(resultado).split(/[ .,;:(|]/)[0]) || elegido.length > 1)) problems.push(`«Resultado» de la recuperación debe empezar por «superada» o «bloqueada»`);
+    // Sin elegir es «superada | bloqueada» (o «/», «o»); una explicación que nombre la otra palabra vale.
+    const sinElegir = resultado && new RegExp(`^(${RESULTADOS.join('|')})\\s*(?:[|/]|o\\s)\\s*(${RESULTADOS.join('|')})\\b`).test(norm(resultado));
+    if (resultado && (!RESULTADOS.includes(norm(resultado).split(/[ .,;:(|/]/)[0]) || sinElegir)) problems.push(`«Resultado» de la recuperación debe empezar por «superada» o «bloqueada»`);
   }
   if (marked === null) problems.push(`falta la casilla «${CHECKBOX}»`);
   else if (!marked) problems.push(`la casilla «${CHECKBOX}» no está marcada`);

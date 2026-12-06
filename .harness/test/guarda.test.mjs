@@ -232,7 +232,7 @@ test('fuera de un repo (o si git no responde) el push forzado no pregunta: falla
 
 test('ordenes(): cwd por orden con cd y git -C, sustituciones y envoltorios pelados', () => {
   const o = ordenes('cd /a && git -C b status; cd c && ls $(pwd)', '/r');
-  assert.deepEqual(o.map((x) => [x.argv[0], x.cwd]), [['pwd', '/r'], ['git', '/a'], ['ls', '/a/c']]);
+  assert.deepEqual(o.map((x) => [x.argv[0], x.cwd]), [['git', '/a'], ['pwd', '/a/c'], ['ls', '/a/c']], '$(pwd) corre tras los cd');
   assert.deepEqual(ordenes('sudo -u x env A=1 nice -n 3 git status', '/r')[0].argv, ['git', 'status']);
   assert.equal(ordenes('cd "$X" && ls', '/r')[0].cwd, null, 'un cd que no se puede leer deja el cwd desconocido');
 });
@@ -294,4 +294,83 @@ test('.codex/hooks.json: fuera de un repo o sin la guarda no falla (falla abiert
   const r = spawnSync('sh', ['-c', orden], { cwd: fuera, input: '{"tool_name":"Bash","tool_input":{"command":"git reset --hard"}}', encoding: 'utf8' });
   assert.equal(r.status, 0);
   assert.equal(r.stdout, '');
+});
+
+// --- Revisión de otra familia (Codex, 6-12-2026) ---------------------------------------------------------------------
+
+/** Repo con un remoto desnudo y main publicada. */
+function repoConRemoto() {
+  const r = repo();
+  const remoto = fs.mkdtempSync(path.join(os.tmpdir(), 'guarda-remoto-'));
+  dirs.push(remoto);
+  spawnSync('git', ['init', '-q', '--bare', remoto]);
+  r.git('remote', 'add', 'origin', remoto);
+  r.git('push', '-q', 'origin', 'main');
+  return r;
+}
+
+test('push sin refspec: protege la rama remota que actualiza git (push.default=upstream), no solo la local', () => {
+  const { d, git } = repoConRemoto();
+  git('checkout', '-q', '-b', 'tema', '--track', 'origin/main');
+  git('config', 'push.default', 'upstream');
+  for (const cmd of ['git push -f', 'git push --force-with-lease origin'])
+    assert.equal(evaluar(cmd, contextoGit, d).decision, 'ask', cmd);
+  git('config', 'push.default', 'simple');
+  git('branch', '-q', '--unset-upstream');
+  assert.equal(evaluar('git push -f origin tema', contextoGit, d).decision, null, 'una rama de PR');
+});
+
+test('push en simulación (--dry-run, -n) no pregunta: no cambia nada', () => {
+  for (const cmd of ['git push --dry-run --force-with-lease origin main', 'git push -n -f origin main', 'git push -nf origin :v1'])
+    assert.equal(decision(cmd, ctx({ etiquetas: ['v1'] })), null, cmd);
+  assert.equal(decision('git push -f origin main'), 'ask');
+});
+
+test('credenciales del push: mira lo que publica cada refspec, no siempre HEAD', () => {
+  const { d, git } = repoConRemoto();
+  git('branch', 'docs');
+  fs.writeFileSync(path.join(d, 'fixture.key'), 'ficticio\n');
+  git('add', 'fixture.key');
+  git('commit', '-qm', '🔧 chore: fixture');
+  assert.equal(evaluar('git push origin docs', contextoGit, d).decision, null, 'docs no lleva la credencial');
+  assert.equal(evaluar('git push origin HEAD', contextoGit, d).decision, 'ask');
+  git('checkout', '-q', 'docs');
+  assert.equal(evaluar('git push origin main', contextoGit, d).decision, 'ask', 'la credencial está en la rama que se publica');
+  assert.equal(evaluar('git push origin main:otra', contextoGit, d).decision, 'ask');
+  assert.equal(evaluar('git push', contextoGit, d).decision, null, 'HEAD (docs) está limpia');
+});
+
+test('credenciales del add: respeta sus opciones (-f añade ignorados)', () => {
+  const { d } = repo();
+  fs.writeFileSync(path.join(d, '.gitignore'), '*.key\n');
+  fs.writeFileSync(path.join(d, 'tls.key'), 'ficticio\n');
+  assert.equal(evaluar('git add tls.key; git commit -m "✨ feat: x"', contextoGit, d).decision, null, 'ignorado: git no lo añade');
+  assert.equal(evaluar('git add -f tls.key && git commit -m "✨ feat: x"', contextoGit, d).decision, 'ask');
+  assert.equal(evaluar('git add --force -A && git commit -m "✨ feat: x"', contextoGit, d).decision, 'ask');
+});
+
+test('ordenes(): subshells, continuaciones de línea y $( ) en heredocs sin comillas', () => {
+  const v = (cmd) => ordenes(cmd, '/t').map((x) => [x.argv.join(' '), x.cwd]);
+  assert.deepEqual(v('(cd /tmp && pwd); pwd'), [['pwd', '/tmp'], ['pwd', '/t']]);
+  assert.deepEqual(v('(cd a; (cd b; pwd); pwd); pwd'), [['pwd', '/t/a/b'], ['pwd', '/t/a'], ['pwd', '/t']]);
+  assert.deepEqual(v('cd /tmp && echo $(pwd)'), [['pwd', '/tmp'], ['echo __SUSTITUCION__', '/tmp']]);
+  assert.deepEqual(v('git \\\nstatus'), [['git status', '/t']]);
+  assert.deepEqual(v("echo 'a \\\nb'"), [['echo a \\\nb', '/t']], 'entre comillas simples no se une');
+  assert.deepEqual(v('cat <<EOF\n$(pwd)\nEOF'), [['cat', '/t'], ['pwd', '/t']]);
+  assert.deepEqual(v("cat <<'EOF'\n$(pwd)\nEOF"), [['cat', '/t']]);
+  assert.equal(decision('git \\\n  reset --hard'), 'ask');
+  assert.equal(decision('cat > x <<EOF\n$(git reset --hard)\nEOF'), 'ask');
+  assert.equal(decision("cat > x <<'EOF'\n$(git reset --hard)\nEOF"), null, 'con comillas es texto');
+});
+
+test('gitmoji: solo el primer -m es el asunto; un ; dentro del cuerpo no inventa otro commit', () => {
+  assert.equal(decision("git commit -m '📝 docs: ejemplos de Git' -m 'Ejemplo; git commit -m borrador; fin.'"), null);
+  assert.equal(decision("git commit -m 'docs: x' -m '📝 cuerpo'"), 'deny');
+  assert.equal(decision('git commit -m "$(cat <<\'EOF\'\nfeat: x\nEOF\n)"'), 'deny', 'el heredoc lo sigue leyendo rsc');
+  assert.equal(decision('git commit -m "$(cat <<\'EOF\'\n✨ feat: x\nEOF\n)"'), null);
+});
+
+test('modo entrada: si GitHub lista menos ficheros de los que dice el PR, falla (no da verde sin mirarlos)', async () => {
+  const fetchImpl = async (url) => ({ ok: true, status: 200, json: async () => (url.endsWith('/pulls/7') ? { changed_files: 2 } : []) });
+  await assert.rejects(entradaDelPr({ repo: 'o/r', pr: 7, token: 't', titulo: '✨ x', fetchImpl, esperar: async () => {} }), /0 de los 2/);
 });

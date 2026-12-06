@@ -46,8 +46,9 @@ Desde la v0.8.4 hay **un** hook, barato y sin red: `.harness/guarda.mjs`, en `Pr
 la shell ejecutaría una cosa tras otra (nunca dentro de comillas) y mira las palabras de cada orden ejecutada, no el
 texto: un mensaje de commit o un `grep` que mencionen `reset --hard` no cuentan. Desenvuelve `bash -c`, `eval`, `$(…)`,
 las comillas invertidas, `( … )`, `{ …; }`, `if`/`for`, los envoltorios (`sudo -u x`, `env`, `nice`, `ionice`,
-`timeout`, `stdbuf`, `nohup`, `xargs`) y el heredoc que se le da a una shell (`bash <<EOF`); el de `cat > f <<EOF` es
-texto. Sigue los `cd` y `git -C` para saber en qué repo corre cada orden (`.harness/shell-unwrap.mjs`, copiado de
+`timeout`, `stdbuf`, `nohup`, `xargs`), las líneas partidas con `\` y el heredoc que se le da a una shell
+(`bash <<EOF`); el de `cat > f <<EOF` es texto, salvo sus `$(…)` si el delimitador va sin comillas. Sigue los `cd`
+(sin sacarlos de su `( … )`) y `git -C` para saber en qué repo corre cada orden (`.harness/shell-unwrap.mjs`, copiado de
 rsc-harness, más `ordenes()` de la guarda). No es un intérprete de shell: funciones, alias y variables no se resuelven,
 y un `cd "$X"` deja el directorio como desconocido. Después decide:
 
@@ -55,12 +56,15 @@ y un `cd "$X"` deja el directorio como desconocido. Después decide:
 | --- | --- | --- |
 | `git commit -m` o `gh pr create\|edit --title` sin gitmoji | deniega y propone el mensaje con el gitmoji de su tipo (`fix` → 🐛, `docs` → 📝; si no, ✨) | igual |
 | Destruye trabajo o historia: `reset --hard`, `clean -f` (no con `-n`), `checkout -- .`, `restore .` (no `--staged` solo), `--no-verify` o `commit -n`, `branch -D`, `dd of=/dev/…`, `mkfs`, `rm -rf` de `/`, `~`, `$HOME`, el proyecto o su `.git` (también `/*`, `~/*` o tras un `cd`) | pide confirmación (`ask`) | deniega con la explicación |
-| Push forzado o borrado (`--delete`, `:rama`) de la rama por defecto, `main`, `master` o una etiqueta; `--mirror`; forzado con `--all`/`--tags` o con HEAD separado | pide confirmación | deniega |
-| Commit (también tras un `git add` en la misma orden) o push sin publicar que lleva un fichero con nombre de credencial | pide confirmación | deniega |
+| Push forzado o borrado (`--delete`, `:rama`) de la rama por defecto, `main`, `master` o una etiqueta (sin refspec, también la rama remota que diga `push.default`); `--mirror`; forzado con `--all`/`--tags` o con HEAD separado. Con `--dry-run` no cuenta | pide confirmación | deniega |
+| Commit (también tras un `git add` en la misma orden, con sus opciones: `-f` añade ignorados) o push que publica (lo de sus refspecs, o HEAD) un fichero con nombre de credencial | pide confirmación | deniega |
 
 Lo demás pasa: push forzado a una rama de PR tras un rebase, `rm -rf node_modules`, SQL, `curl | bash` o una orden que
 solo se menciona (`echo "git reset --hard"`). Si la entrada es ilegible, el script falla, la orden no corre en un repo o
-git no responde, **falla abierto**: la sesión sigue y la CI comprueba lo mismo después (`docs/riesgo.md`).
+git no responde, **falla abierto**: la sesión sigue y la CI comprueba lo mismo después (`docs/riesgo.md`). Un
+`git add` de una credencial sin commit no pregunta: todavía no entrega nada, y el commit o el push sí preguntan. El hook
+de Codex corre la guarda del repo de la sesión (`git rev-parse --show-toplevel`): un repo anidado con su propia guarda
+es otro proyecto, con su propia confianza en Codex.
 
 Avisos verificados en la documentación oficial (2026-12-06):
 
