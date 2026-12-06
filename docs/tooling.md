@@ -66,8 +66,11 @@ Avisos verificados en la documentación oficial (2026-12-06):
 
 - **Codex no admite `ask`** en `PreToolUse`: si un hook lo devuelve, el hook falla y la orden se ejecuta. Por eso la
   guarda convierte `ask` en `deny` para Codex.
-- **Codex solo carga los hooks del proyecto si confías en el repo**: la primera vez, revísalos y apruébalos con
-  `/hooks` en la sesión de Codex.
+- **Codex solo carga los hooks del proyecto con dos confianzas**: la del proyecto (`projects.<ruta>.trust_level =
+  "trusted"`, que Codex pregunta la primera vez que abres el repo) y la de cada hook, que se aprueba con `/hooks` y se
+  guarda contra su hash (si el hook cambia, hay que aprobarlo otra vez). Sin las dos, la guarda no corre en Codex y solo
+  rige la CI. Probado en vivo con Codex 0.174 (6-12-2026): el `PreToolUse` llega como `tool_name: "Bash"` con
+  `tool_input.command`, también por `exec_command`, y la guarda bloquea `git reset --hard` dejando el árbol intacto.
 - **Claude Code con `-p`** no tiene a quién preguntar: un `ask` no se puede contestar y la orden no se ejecuta. El bloque
   de `AGENTS.md` pide no buscar otro camino y anotarlo en la «Cola de decisiones».
 - Copilot y OpenCode no ejecutan estos hooks: para ellos rige solo la comprobación de la CI.

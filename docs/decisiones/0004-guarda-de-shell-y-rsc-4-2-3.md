@@ -59,7 +59,8 @@ repo **[D]**. Copilot y OpenCode no ejecutan esos hooks **[D]**.
 
 ## Consecuencias
 
-- En Codex, la primera sesión en cada repo tiene que aprobar los hooks con `/hooks`. Hasta entonces solo rige la CI.
+- En Codex, la primera sesión en cada repo tiene que confiar en el proyecto y aprobar sus hooks con `/hooks` (Codex
+  guarda la aprobación contra el hash del hook). Hasta entonces solo rige la CI.
 - En sesiones sin persona (`claude -p`, Jobs del Nodo, relevos) un `ask` no se puede contestar. El bloque de
   `AGENTS.md` manda aparcarlo en la «Cola de decisiones» en vez de buscar un rodeo.
 - Un PR sin gitmoji en el título queda en rojo en «Riesgo del PR»: se arregla editando el título.
