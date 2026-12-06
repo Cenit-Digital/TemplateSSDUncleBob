@@ -31,13 +31,48 @@ Revisan y reportan; no editan `src/`. Son `optional` en `harness.manifest.json`:
 
 ## Verificación: sin hooks de tests
 
-`.claude/settings.json` no trae hooks que corran los tests ni `init` tras cada edición o cada turno. Un hook es síncrono (Claude espera a que acabe) y, si sale con 1 en rojo como `harness test`, no condiciona nada: solo sale un aviso con la primera línea de stderr. Con una suite de minutos son minutos de espera por edición sin que nada se haga cumplir. La verificación vive en tres sitios:
+`.claude/settings.json` no trae hooks que corran los tests (el único hook es la guarda de shell, más abajo) ni `init` tras cada edición o cada turno. Un hook es síncrono (Claude espera a que acabe) y, si sale con 1 en rojo como `harness test`, no condiciona nada: solo sale un aviso con la primera línea de stderr. Con una suite de minutos son minutos de espera por edición sin que nada se haga cumplir. La verificación vive en tres sitios:
 
 - **Cierre de tarea:** `bin/harness init` y `bin/harness test` en verde (`AGENTS.md` §5); en nivel crítico, además, la mutación que fija el plan.
 - **Revisión local del diff** antes de cualquier `git push`, a cargo de la persona (`AGENTS.md`, «Política de trabajo»).
 - **CI:** el workflow `harness-ci.yml` ejecuta `init` y los tests en cada PR, y «Diseño (Impeccable)» (`impeccable.yml`) pasa el detector de diseño por la web del proyecto (`docs/impeccable.md`); conviene que la protección de `main` exija esos checks.
 
 Si un proyecto quiere un hook, que sea barato (p. ej. el lint del fichero tocado) y, si tarda, `async: true`; nunca la suite completa en cada edición.
+
+## Guarda de shell (hooks de Claude Code y Codex)
+
+Desde la v0.8.4 hay **un** hook, barato y sin red: `.harness/guarda.mjs`, en `PreToolUse` sobre `Bash`
+(`.claude/settings.json` y `.codex/hooks.json`, con 10 s de tope). No corre tests ni compila. Lee la orden, la
+desenvuelve (`bash -c`, `sh -c`, `eval`, `env`, `sudo`, `$(…)`, heredocs; `.harness/shell-unwrap.mjs`, copiado de
+rsc-harness) y decide:
+
+| Caso | Claude Code | Codex |
+| --- | --- | --- |
+| `git commit -m` sin gitmoji | deniega y propone el mensaje corregido | igual |
+| Destruye trabajo o historia: `reset --hard`, `clean -f`, `checkout -- .`, `restore .`, `--no-verify`, `branch -D`, `dd`/`mkfs` sobre un disco, `rm -rf` de `/`, `~`, `$HOME` o `.git` | pide confirmación (`ask`) | deniega con la explicación |
+| Push forzado a la rama por defecto, `main`, `master`, una etiqueta, `--all`, `--mirror`, `--tags` o con HEAD separado | pide confirmación | deniega |
+| Commit o push sin publicar que lleva un fichero con nombre de credencial | pide confirmación | deniega |
+
+Lo demás pasa: push forzado a una rama de PR tras un rebase, `rm -rf node_modules`, SQL, `curl | bash` o una orden que
+solo se menciona (`echo "git reset --hard"`). Si la entrada es ilegible o el script falla, **falla abierto**: la sesión
+sigue y la CI comprueba lo mismo después (`docs/riesgo.md`).
+
+Avisos verificados en la documentación oficial (2026-12-06):
+
+- **Codex no admite `ask`** en `PreToolUse`: si un hook lo devuelve, el hook falla y la orden se ejecuta. Por eso la
+  guarda convierte `ask` en `deny` para Codex.
+- **Codex solo carga los hooks del proyecto si confías en el repo**: la primera vez, revísalos y apruébalos con
+  `/hooks` en la sesión de Codex.
+- **Claude Code con `-p`** no tiene a quién preguntar: un `ask` no se puede contestar y la orden no se ejecuta. El bloque
+  de `AGENTS.md` pide no buscar otro camino y anotarlo en la «Cola de decisiones».
+- Copilot y OpenCode no ejecutan estos hooks: para ellos rige solo la comprobación de la CI.
+
+Para probar la guarda sin un asistente:
+
+```bash
+echo '{"tool_name":"Bash","tool_input":{"command":"git reset --hard"}}' | node .harness/guarda.mjs claude
+node .harness/guarda.mjs ci --base origin/main --head HEAD
+```
 
 ## Permisos y modelo
 

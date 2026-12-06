@@ -90,5 +90,7 @@ test('la propia plantilla: su versionFile es JSON con versión vX.Y.Z y perfil c
   const m = JSON.parse(fs.readFileSync(path.join(REPO, 'harness.manifest.json'), 'utf8'));
   assert.equal(m.versionFile, '.harness/plantilla.json');
   assert.ok(m.project.includes('.harness/plantilla.json'));
-  for (const e of m.perfiles.minimo) assert.ok([...m.template, ...m.optional, ...m.mixedBlock].includes(e), `minimo: ${e}`);
+  // Cada entrada del perfil es una entrada del manifiesto o un fichero dentro de un directorio de plantilla (v0.8.4).
+  const todas = [...m.template, ...m.optional, ...m.mixedBlock, ...m.mixedJson];
+  for (const e of m.perfiles.minimo) assert.ok(todas.some((x) => x === e || (x.endsWith('/') && e.startsWith(x))), `minimo: ${e}`);
 });

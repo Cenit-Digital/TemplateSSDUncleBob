@@ -1390,7 +1390,7 @@ test('versionFile: una versión vieja es deriva; uno que no es JSON aborta con 2
 test('manifiesto: versionFile debe estar en project y los perfiles solo pueden listar entradas que se propagan', () => {
   for (const [patch, re] of [
     [{ project: ['proj.txt'] }, /"versionFile"/],
-    [{ perfiles: { minimo: ['proj.txt'] } }, /no es una entrada de template, optional ni mixedBlock/],
+    [{ perfiles: { minimo: ['proj.txt'] } }, /no es una entrada de template, optional, mixedBlock ni mixedJson/],
     [{ perfiles: { completo: ['a.txt'] } }, /perfil «completo» no válido/],
     [{ perfiles: [] }, /"perfiles" debe ser un objeto/],
   ]) {
@@ -1524,4 +1524,19 @@ test('manifiesto: si el derivado tiene todo lo de la plantilla y nada propio, qu
 test('esLaPlantilla reconoce la plantilla por GITHUB_REPOSITORY o por su remoto, y nada más', () => {
   for (const r of ['Cenit-Digital/TemplateSSDUncleBob', 'https://github.com/Cenit-Digital/TemplateSSDUncleBob.git', 'git@github-global:Cenit-Digital/TemplateSSDUncleBob.git']) assert.equal(esLaPlantilla(r), true, r);
   for (const r of ['Cenit-Digital/ActasReuniones', 'Otra/TemplateSSDUncleBob', 'Cenit-Digital/TemplateSSDUncleBobX', '']) assert.equal(esLaPlantilla(r), false, r);
+});
+
+test('perfil que lista un JSON mixto (v0.8.4: .claude/settings.json en «minimo»): lo compara y solo lo reemplaza con --replace-json', () => {
+  const t = tplV({ perfiles: { minimo: ['a.txt', 'cfg.json'] } });
+  const p = proj({ 'ver.json': '{"version":"v1.0.0","perfil":"minimo"}\n', 'cfg.json': null });
+  git(p, 'commit', '-qam', 'minimo sin cfg.json');
+  const r = run(t, p);
+  assert.match(r.out, /cfg\.json: falta \(JSON mixto/);
+  assert.match(exec(t, p, ['--plan']).out, /Los JSON mixtos \(cfg\.json\) solo se reemplazan con --replace-json/);
+  assert.equal(exec(t, p, ['--apply', '--yes']).code, 0);
+  assert.equal(fs.existsSync(path.join(p, 'cfg.json')), false, 'sin --replace-json no se crea');
+  assert.equal(exec(t, p, ['--apply', '--yes', '--replace-json', 'cfg.json']).code, 0);
+  assert.equal(rd(p, 'cfg.json'), '{"k":1}\n');
+  const otro = run(tplV({ perfiles: { minimo: ['a.txt'] } }), p);
+  assert.doesNotMatch(otro.out, /JSON mixto/, 'un perfil que no lo lista no lo mira');
 });

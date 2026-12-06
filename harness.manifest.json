@@ -56,7 +56,12 @@
     ".github/workflows/riesgo.yml",
     ".github/workflows/harness-drift.yml",
     "docs/riesgo.md",
-    ".claude/agents/verificador_hallazgos.md"
+    ".claude/agents/verificador_hallazgos.md",
+    ".harness/guarda.mjs",
+    ".harness/gitmoji.mjs",
+    ".harness/shell-unwrap.mjs",
+    ".codex/hooks.json",
+    ".github/copilot-instructions.md"
   ],
   "executable": [
     "bin/harness",
@@ -126,7 +131,19 @@
       ".github/workflows/harness-drift.yml",
       ".claude/agents/reviewer_frontier.md",
       ".claude/agents/verificador_hallazgos.md",
-      "docs/riesgo.md"
+      "docs/riesgo.md",
+      ".harness/guarda.mjs",
+      ".harness/gitmoji.mjs",
+      ".harness/shell-unwrap.mjs",
+      ".claude/settings.json",
+      ".codex/hooks.json",
+      ".codex/agents/reviewer_frontier.toml",
+      ".codex/agents/verificador_hallazgos.toml",
+      ".opencode/agents/reviewer_frontier.md",
+      ".opencode/agents/verificador_hallazgos.md",
+      ".github/agents/reviewer_frontier.agent.md",
+      ".github/agents/verificador_hallazgos.agent.md",
+      ".github/copilot-instructions.md"
     ]
   }
 }
