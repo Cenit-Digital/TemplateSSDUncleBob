@@ -92,3 +92,11 @@ test('la propia plantilla: su versionFile es JSON con versión vX.Y.Z y perfil c
   assert.ok(m.project.includes('.harness/plantilla.json'));
   for (const e of m.perfiles.minimo) assert.ok([...m.template, ...m.optional, ...m.mixedBlock].includes(e), `minimo: ${e}`);
 });
+
+test('AGENTS.md de más de 32 KiB: aviso, porque Codex deja de leer ahí (project_doc_max_bytes)', () => {
+  const grande = repo({ 'AGENTS.md': `# A\n<!-- harness:begin -->\nx\n<!-- harness:end -->\n${'x'.repeat(33 * 1024)}\n` });
+  assert.equal(estados(grande)['agents-tamano'], 'aviso');
+  assert.match(diagnosticar(grande).checks.find((c) => c.id === 'agents-tamano').detalle, /Codex deja de leer/);
+  assert.equal(estados(repo())['agents-tamano'], undefined, 'uno corto no avisa');
+  assert.equal(estados(REPO)['agents-tamano'], undefined, 'el de la plantilla cabe');
+});
