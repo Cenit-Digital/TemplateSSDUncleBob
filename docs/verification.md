@@ -1,6 +1,6 @@
 # Verificación — cómo demostrar que el trabajo funciona
 
-> El agente no dice «funciona»: lo demuestra con evidencia ejecutable. Los comandos salen de `harness.config.json`; aquí, qué evidencia exige cada nivel de tarea (la política está en la «Política de trabajo» de `AGENTS.md`).
+> El agente no dice «funciona»: lo demuestra con evidencia ejecutable. Los comandos salen de `harness.config.json`; aquí, qué evidencia exige cada nivel de tarea (la política está en la skill `metodo-ssd` y los invariantes de `AGENTS.md`).
 
 ## Definición de hecho
 

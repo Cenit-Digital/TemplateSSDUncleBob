@@ -1252,19 +1252,41 @@ test('el generador de candidatos se propaga a los derivados desde .harness/ y se
   for (const cat of ['template', 'executable', 'project', 'excluded']) assert.ok(!m[cat].includes('scripts/impacto-tareas.mjs'), cat);
 });
 
-test('la regla del bucle de aprendizaje vive en el bloque gestionado y AGENTS.md lo repite idéntico', () => {
+test('la regla del bucle de aprendizaje vive en la skill metodo-ssd, el bloque la señala y AGENTS.md lo repite idéntico', () => {
   const block = leer('.harness', 'agents-block.md');
+  const metodo = leer('.agents', 'skills', 'metodo-ssd', 'SKILL.md');
+  assert.match(block, /skill \*\*`metodo-ssd`\*\*/);
   for (const re of [
-    /\.harness\/impacto-tareas\.mjs --files/, /^\*\*Bucle de aprendizaje/m, /Impacto en tareas anteriores/, /Tareas relacionadas/, /Resultados de la ejecución/,
+    /\.harness\/impacto-tareas\.mjs --files/, /^## Bucle de aprendizaje/m, /Impacto en tareas anteriores/, /Tareas relacionadas/, /Resultados de la ejecución/,
     /`revisit`/, /plan de enmienda/, /se hace con el OK de la persona/, /ningún issue se reabre por su cuenta/, /sin LLM/, /No hay bot retrospectivo/, /Todo criterio de aceptación tiene un test/, /nivel trivial no ejecuta esta fase/,
     /Toda tarea tiene su issue/, /en trivial es mínimo: objetivo y plan de 1-2 líneas/, /El PR lo enlaza con `Closes #N`/, /Cada tarea afectada \(su issue; si solo existe el PR, el PR\)/,
     /comprueba esas secciones y la casilla/,
-  ]) assert.match(block, re);
-  assert.doesNotMatch(block, /opcional mientras|feature_list|progress\/|si no hay issue|sin issue/);
+  ]) assert.match(metodo, re);
+  for (const t of [block, metodo]) assert.doesNotMatch(t, /opcional mientras|feature_list|progress\/|si no hay issue|sin issue/);
   const agents = leer('AGENTS.md');
-  for (const t of [block, agents]) assert.doesNotMatch(t, /scripts\/impacto-tareas/); // el generador vive en .harness/, que los derivados no lintan
+  for (const t of [block, agents, metodo]) assert.doesNotMatch(t, /scripts\/impacto-tareas/); // el generador vive en .harness/, que los derivados no lintan
   const fin = '<!-- harness:end -->';
   assert.equal(agents.slice(agents.indexOf('<!-- harness:begin'), agents.indexOf(fin) + fin.length), block.trimEnd());
+});
+
+test('metodo-ssd: la misma skill para Claude Code y para el resto, con su front matter, de plantilla también en el perfil mínimo', () => {
+  const a = leer('.agents', 'skills', 'metodo-ssd', 'SKILL.md');
+  assert.equal(leer('.claude', 'skills', 'metodo-ssd', 'SKILL.md'), a);
+  assert.match(a, /^---\nname: metodo-ssd\ndescription: [^\n]+\n---\n/);
+  assert.deepEqual(a.match(/\b(opus|sonnet|haiku|fable|gpt|gemini)\b/gi), null);
+  for (const tier of ['frontier', 'balanced', 'fast']) assert.match(a, new RegExp(`\`${tier}\``));
+  const m = JSON.parse(leer('harness.manifest.json'));
+  for (const e of ['.claude/skills/metodo-ssd/', '.agents/skills/metodo-ssd/']) {
+    assert.ok(m.template.includes(e), e);
+    assert.ok(m.perfiles.minimo.includes(e), e);
+  }
+});
+
+test('el bloque gestionado es de invariantes: corto y sin el método, que vive en la skill', () => {
+  const block = leer('.harness', 'agents-block.md');
+  assert.ok(Buffer.byteLength(block) < 4096, `el bloque ocupa ${Buffer.byteLength(block)} bytes`);
+  assert.doesNotMatch(block, /^\*\*(Niveles|Delegación|Bucle de aprendizaje)/m);
+  for (const t of ['Puerta humana', 'Riesgo 2', 'Alcance', 'Cola de decisiones', 'Evidencia', 'Commits', 'Secretos']) assert.match(block, new RegExp(`\\*\\*${t}`));
 });
 
 test('las plantillas de PR y de issue citan el generador y no dejan el issue opcional', () => {
