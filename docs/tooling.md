@@ -34,7 +34,7 @@ Revisan y reportan; no editan `src/`. Son `optional` en `harness.manifest.json`:
 `.claude/settings.json` no trae hooks que corran los tests (el único hook es la guarda de shell, más abajo) ni `init` tras cada edición o cada turno. Un hook es síncrono (Claude espera a que acabe) y, si sale con 1 en rojo como `harness test`, no condiciona nada: solo sale un aviso con la primera línea de stderr. Con una suite de minutos son minutos de espera por edición sin que nada se haga cumplir. La verificación vive en tres sitios:
 
 - **Cierre de tarea:** `bin/harness init` y `bin/harness test` en verde (`AGENTS.md` §5); en nivel crítico, además, la mutación que fija el plan.
-- **Revisión local del diff** antes de cualquier `git push`, a cargo de la persona (`AGENTS.md`, «Política de trabajo»).
+- **Revisión local del diff** antes de cualquier `git push`, a cargo de la persona (invariantes de `AGENTS.md`).
 - **CI:** el workflow `harness-ci.yml` ejecuta `init` y los tests en cada PR, y «Diseño (Impeccable)» (`impeccable.yml`) pasa el detector de diseño por la web del proyecto (`docs/impeccable.md`); conviene que la protección de `main` exija esos checks.
 
 Si un proyecto quiere un hook, que sea barato (p. ej. el lint del fichero tocado) y, si tarda, `async: true`; nunca la suite completa en cada edición.
