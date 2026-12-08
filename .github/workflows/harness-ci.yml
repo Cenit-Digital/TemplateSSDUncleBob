@@ -6,7 +6,8 @@ name: Harness CI
 # servidor de Cenit Digital (cenit-runners, ARC). Sin la variable (siempre en este repo público y en cualquier derivado
 # fuera de Cenit-Digital) corren los jobs de GitHub de siempre, con sus nombres de check.
 # El pod de trabajo de ARC no tiene root y exige `container:`: los gemelos usan la imagen oficial de Node por digest.
-# Los PR de Renovate nunca van a los runners propios.
+# Los PR de forks nunca van a los runners propios. Los de Renovate sí, desde la v0.8.6: con los runners de GitHub sin
+# cupo se quedaban sin checks y no se fusionaban nunca (decisión 0005, que amplía el riesgo aceptado de la ADR 0016).
 
 on:
   push:
@@ -30,7 +31,7 @@ env:
 jobs:
   root-harness:
     name: Arnés raíz (init)
-    if: vars.CI_RUNNER != 'cenit-runners' || (github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
+    if: vars.CI_RUNNER != 'cenit-runners' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     steps:
       - &checkout
@@ -105,7 +106,7 @@ jobs:
 
   engine-tests:
     name: Motor (tests)
-    if: vars.CI_RUNNER != 'cenit-runners' || (github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
+    if: vars.CI_RUNNER != 'cenit-runners' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: ubuntu-latest
     steps:
       - *checkout
@@ -115,7 +116,7 @@ jobs:
 
   root-harness-propio:
     name: Arnés raíz (init) (runners propios)
-    if: vars.CI_RUNNER == 'cenit-runners' && !(github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
+    if: vars.CI_RUNNER == 'cenit-runners' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: cenit-runners
     timeout-minutes: 30
     container:
@@ -139,7 +140,7 @@ jobs:
 
   engine-tests-propio:
     name: Motor (tests) (runners propios)
-    if: vars.CI_RUNNER == 'cenit-runners' && !(github.actor == 'renovate[bot]' || github.event.pull_request.user.login == 'renovate[bot]' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository))
+    if: vars.CI_RUNNER == 'cenit-runners' && !(github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository)
     runs-on: cenit-runners
     timeout-minutes: 30
     container:
@@ -160,7 +161,7 @@ jobs:
     concurrency:
       group: ci-report-${{ github.workflow }}
       cancel-in-progress: false
-    runs-on: ${{ vars.CI_RUNNER == 'cenit-runners' && github.actor != 'renovate[bot]' && 'cenit-runners' || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_RUNNER == 'cenit-runners' && 'cenit-runners' || 'ubuntu-latest' }}
     container:
       image: docker.io/library/node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     steps:
@@ -172,7 +173,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           WORKFLOW: ${{ github.workflow }}
           RESULTS: ${{ toJSON(needs) }}
-          OWN_RUNNERS: ${{ vars.CI_RUNNER == 'cenit-runners' && github.actor != 'renovate[bot]' }}
+          OWN_RUNNERS: ${{ vars.CI_RUNNER == 'cenit-runners' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           status=$(node -e 'const all=JSON.parse(process.env.RESULTS); const names=process.env.OWN_RUNNERS === "true" ? ["root-harness-propio","engine-tests-propio"] : ["root-harness","engine-tests"]; console.log(names.every(name => all[name].result === "success") ? "success" : "failure")')
