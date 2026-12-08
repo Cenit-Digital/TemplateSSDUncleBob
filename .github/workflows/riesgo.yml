@@ -36,7 +36,7 @@ jobs:
       - &checkout_base
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # La punta de la rama base, la misma revisión de la que sale este workflow (en pull_request_target, github.sha).
+          # El último commit de la rama por defecto, del que sale también este workflow (en pull_request_target, github.sha).
           # No `pull_request.base.sha`: es la base de cuando se abrió o se empujó la PR, y a una PR anterior a una versión
           # que añade un script le faltaría (KI#1010 y Nodo#210, «Cannot find module …/.harness/guarda.mjs»). Nunca la
           # cabeza de la PR: es código sin revisar con el token de escritura (v0.8.5, #108).

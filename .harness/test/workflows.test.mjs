@@ -110,24 +110,37 @@ test('refsDeCheckout lee el ref de cada checkout y para en el paso siguiente', (
   assert.deepEqual(refsDeCheckout(t), ['${{ github.sha }}', null]);
 });
 
-test('con pull_request_target, el checkout es la punta de la base (github.sha): ni la cabeza del PR ni una base vieja', () => {
+test('con pull_request_target, el checkout es github.sha (último commit de la rama por defecto): ni el PR ni una base vieja', () => {
   let vistos = 0;
   for (const [f, text] of FLOWS) {
     if (!/^\s{2}pull_request_target:/m.test(text)) continue;
     for (const ref of refsDeCheckout(text)) {
       vistos++;
-      // Sin ref, actions/checkout toma github.ref (la rama base, que puede avanzar mientras corre); con base.sha, la base de
-      // cuando se empujó la PR, sin los scripts de una versión posterior (#108); con head, el código del PR.
+      // Se exige explícito: con base.sha sería la base de cuando se empujó la PR, sin los scripts de una versión posterior
+      // (#108) y, en una PR apilada, el código de otra rama sin fusionar; con head, el código del PR.
       assert.equal(ref, '${{ github.sha }}', `${f}: el checkout de pull_request_target debe ser github.sha, no ${ref}`);
     }
   }
   assert.ok(vistos >= 1, `no se vio ningún checkout con pull_request_target: la comprobación no vale`); // riesgo.yml: uno, el propio lo reutiliza con un ancla
 });
 
+test('riesgo.yml solo se dispara con pull_request_target: con otro evento, github.sha podría ser código del PR', () => {
+  const f = FLOWS.find(([n]) => n === 'riesgo.yml');
+  if (!f) return;
+  const bloque = /\non:\n((?:[ #][^\n]*\n|\n)*)/.exec(f[1])?.[1] ?? '';
+  const eventos = [...bloque.matchAll(/^ {2}([a-z_]+):/gm)].map((m) => m[1]);
+  assert.deepEqual(eventos, ['pull_request_target'], `riesgo.yml se dispara con ${eventos.join(', ')}`);
+});
+
 test('Node va por parejas: setup-node del job alojado y la imagen del gemelo propio, la misma versión mayor en todos', () => {
   const mayores = new Map();
-  for (const [f, text] of FLOWS) {
-    for (const m of text.matchAll(/node-version:\s*["']?(\d+)|library\/node:(\d+)[-@:]/g)) {
+  // También el ejemplo que la plantilla propaga: un derivado que lo copie arranca con su Node.
+  const EJEMPLOS = path.join(REPO, '.harness', 'examples');
+  const ejemplos = fs.existsSync(EJEMPLOS) ? fs.readdirSync(EJEMPLOS).filter((x) => /\.ya?ml$/.test(x))
+    .map((x) => [`examples/${x}`, fs.readFileSync(path.join(EJEMPLOS, x), 'utf8')]) : [];
+  for (const [f, text] of [...FLOWS, ...ejemplos]) {
+    for (const m of text.matchAll(/node-version:\s*["']?(\d+)|image:\s*\S*\bnode:(\d+)|(node-version-file)/g)) {
+      assert.ok(!m[3], `${f}: node-version-file no se puede comparar con su pareja; fija la versión mayor`);
       const v = m[1] ?? m[2];
       mayores.set(v, [...(mayores.get(v) ?? []), f]);
     }

@@ -78,12 +78,14 @@ Tres arreglos que salieron al desplegar la v0.8.4 en la organización **[M]**:
    quedaron desparejadas. La v0.8.5 sube las dos mitades de cada pareja a la vez, en todos los workflows, con
    `node:26-bookworm@sha256:9f86aa4e…`, el digest que ya usa KI. Un test exige una sola versión mayor de Node en los
    workflows de la plantilla.
-2. **«Riesgo del PR» hace checkout de `github.sha`.** Con `pull_request_target`, el workflow sale de la punta de la rama
-   base, pero el checkout iba a `pull_request.base.sha`, que es la base de cuando se abrió o se empujó la PR. Las PR
+2. **«Riesgo del PR» hace checkout de `github.sha`.** Con `pull_request_target`, el workflow sale del último commit de la
+   rama por defecto, pero el checkout iba a `pull_request.base.sha`, que es la base de cuando se abrió o se empujó la PR. Las PR
    abiertas antes de la v0.8.4 corrían el workflow nuevo con los scripts viejos y fallaban con `Cannot find module
    …/.harness/guarda.mjs` (KI#1010, Nodo#210). Ahora el checkout es `github.sha`, que en `pull_request_target` es el
-   último commit de la rama base: el workflow y sus scripts siempre coinciden, y sigue sin ser nunca el código del PR.
-   Un test lo exige en todo workflow con `pull_request_target`.
+   último commit de la rama por defecto (también en una PR apilada sobre otra rama): el workflow y sus scripts siempre
+   coinciden, y sigue sin ser nunca el código del PR. Un test lo exige en todo workflow con `pull_request_target`, y otro,
+   que `riesgo.yml` no tenga más disparadores (con `pull_request`, `github.sha` sería el merge con el código del PR). El
+   ejemplo `.harness/examples/ci-selective.yml` también pasa a Node 26.
 3. **`harness-upgrade --check` no mira el orden del manifiesto.** Comparaba `harness.manifest.json` byte a byte con el
    esperado. En Nodo y Radio, una PR que añadió sus entradas `project` en mitad de la lista dejó el repo «desfasado» sin
    que cambiara nada: la deriva semanal abrió incidencia (Nodo#211, Radio#102) y el guardián de la organización los
