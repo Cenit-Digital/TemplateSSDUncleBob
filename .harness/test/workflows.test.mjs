@@ -82,3 +82,56 @@ test('la deriva del arnés autoriza el checkout antes de comparar: en el contene
   const b = t.indexOf('node scripts/harness-upgrade.mjs --check');
   assert.ok(a !== -1 && b !== -1 && a < b, 'harness-drift.yml debe autorizar el directorio (safe.directory) antes de ejecutar --check');
 });
+
+/** Los `ref:` de cada `actions/checkout` del texto (null si el paso no lo fija). */
+function refsDeCheckout(text) {
+  const lineas = text.split('\n');
+  const out = [];
+  lineas.forEach((l, i) => {
+    const col = l.indexOf('uses: actions/checkout@');
+    if (col === -1) return;
+    let ref = null;
+    for (let j = i + 1; j < lineas.length; j++) {
+      const s = lineas[j];
+      if (!s.trim() || s.trim().startsWith('#')) continue;
+      const ind = s.length - s.trimStart().length;
+      if (ind < col || (ind === col - 2 && s.trimStart().startsWith('- '))) break;
+      const m = /^\s+ref:\s*(.+)$/.exec(s);
+      if (m) ref = m[1].trim();
+    }
+    out.push(ref);
+  });
+  return out;
+}
+
+test('refsDeCheckout lee el ref de cada checkout y para en el paso siguiente', () => {
+  const t = '    steps:\n      - &c\n        uses: actions/checkout@x # v1\n        with:\n          # nota\n          ref: ${{ github.sha }}\n'
+    + '      - uses: actions/checkout@x # v1\n      - run: echo\n        with:\n          ref: otro\n';
+  assert.deepEqual(refsDeCheckout(t), ['${{ github.sha }}', null]);
+});
+
+test('con pull_request_target, el checkout es la punta de la base (github.sha): ni la cabeza del PR ni una base vieja', () => {
+  let vistos = 0;
+  for (const [f, text] of FLOWS) {
+    if (!/^\s{2}pull_request_target:/m.test(text)) continue;
+    for (const ref of refsDeCheckout(text)) {
+      vistos++;
+      // Sin ref, actions/checkout toma github.ref (la rama base, que puede avanzar mientras corre); con base.sha, la base de
+      // cuando se empujó la PR, sin los scripts de una versión posterior (#108); con head, el código del PR.
+      assert.equal(ref, '${{ github.sha }}', `${f}: el checkout de pull_request_target debe ser github.sha, no ${ref}`);
+    }
+  }
+  assert.ok(vistos >= 1, `no se vio ningún checkout con pull_request_target: la comprobación no vale`); // riesgo.yml: uno, el propio lo reutiliza con un ancla
+});
+
+test('Node va por parejas: setup-node del job alojado y la imagen del gemelo propio, la misma versión mayor en todos', () => {
+  const mayores = new Map();
+  for (const [f, text] of FLOWS) {
+    for (const m of text.matchAll(/node-version:\s*["']?(\d+)|library\/node:(\d+)[-@:]/g)) {
+      const v = m[1] ?? m[2];
+      mayores.set(v, [...(mayores.get(v) ?? []), f]);
+    }
+  }
+  assert.ok(mayores.size > 0, 'no se vio ninguna versión de Node: la comprobación no vale');
+  assert.equal(mayores.size, 1, `más de una versión mayor de Node en los workflows: ${JSON.stringify(Object.fromEntries(mayores))}`);
+});

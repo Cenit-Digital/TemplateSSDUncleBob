@@ -41,7 +41,7 @@ jobs:
       - &setup_node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: "22"
+          node-version: "26"
           package-manager-cache: false # sin caché automático: falla con "packageManager: pnpm" (ver pr-body.yml)
       - &checkout_git
         name: Autorizar el checkout montado en este job
@@ -119,7 +119,7 @@ jobs:
     runs-on: cenit-runners
     timeout-minutes: 30
     container:
-      image: docker.io/library/node:22-bookworm@sha256:82693da96a4e38b8c0e2bf0c5df58fcb86d2d25e5a235c07748f09bfa38567c2
+      image: docker.io/library/node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     # El test de la puerta de diseño lanza el detector real, que se descarga en ~/.impeccable/ (como impeccable.yml).
     env:
       HOME: /__w/_temp/home
@@ -143,7 +143,7 @@ jobs:
     runs-on: cenit-runners
     timeout-minutes: 30
     container:
-      image: docker.io/library/node:22-bookworm@sha256:82693da96a4e38b8c0e2bf0c5df58fcb86d2d25e5a235c07748f09bfa38567c2
+      image: docker.io/library/node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     steps:
       - *checkout
       - *setup_node
@@ -162,7 +162,7 @@ jobs:
       cancel-in-progress: false
     runs-on: ${{ vars.CI_RUNNER == 'cenit-runners' && github.actor != 'renovate[bot]' && 'cenit-runners' || 'ubuntu-latest' }}
     container:
-      image: docker.io/library/node:22-bookworm@sha256:82693da96a4e38b8c0e2bf0c5df58fcb86d2d25e5a235c07748f09bfa38567c2
+      image: docker.io/library/node:26-bookworm@sha256:9f86aa4ebc43c4d83c6c53ed61ec5b969a5204c6c59af9ff36a1d566b9b6218f
     steps:
       - *checkout
       - *setup_node
