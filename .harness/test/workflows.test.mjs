@@ -64,6 +64,16 @@ test('el gemelo de GitHub recoge los PR de fork que el propio rechaza, para que 
   }
 });
 
+test('los PR de Renovate van a los runners propios como cualquier PR del repo (decisión 0005)', () => {
+  // Con los runners de GitHub sin cupo, excluir a renovate[bot] dejaba sus PR sin checks y el fusionador no las fusionaba.
+  // Solo se excluyen los forks (test anterior): un bot del propio repo no es un fork.
+  for (const [f, text] of FLOWS) {
+    for (const linea of text.split('\n').filter((l) => !/^\s*#/.test(l))) {
+      assert.doesNotMatch(linea, /renovate\[bot\]|dependabot\[bot\]/, `${f}: «${linea.trim()}» aparta a un bot de los runners propios`);
+    }
+  }
+});
+
 test('toda acción externa va fijada por un SHA de 40 caracteres, con su versión en un comentario', () => {
   for (const [f, text] of FLOWS) {
     for (const m of text.matchAll(/uses: ([^\s@]+)@(\S+)(.*)$/gm)) {
